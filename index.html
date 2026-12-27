@@ -143,6 +143,7 @@ async function decode(text) {
 // ---------- model ----------
 const RULE = {
   cage: c => c.arg != null ? `digits sum to ${c.arg} and don't repeat` : "digits don't repeat",
+  cagePart: c => c.arg != null ? `partly hidden, but its digits don't repeat and must make ${c.arg} with what remains` : "partly hidden, but its digits don't repeat",
   whisper: () => "neighbours differ by at least 5",
   entropicLine: () => "every 3 in a row has one low (1–3), one middle (4–6) and one high (7–9) digit",
   modularLine: () => "every 3 in a row has different remainders mod 3",
@@ -163,7 +164,7 @@ const RULE = {
   nonconsec: () => "orthogonal neighbours aren't consecutive",
 };
 const LABEL = {
-  cage: c => c.arg != null ? `Cage ${c.arg}` : "Cage", whisper: () => "German whisper", entropicLine: () => "Entropic line",
+  cage: c => c.arg != null ? `Cage ${c.arg}` : "Cage", cagePart: c => c.arg != null ? `Cage ${c.arg}` : "Cage", whisper: () => "German whisper", entropicLine: () => "Entropic line",
   modularLine: () => "Modular line", thermometer: () => "Thermometer", arrow: () => "Arrow", renban: () => "Renban",
   betweenLine: () => "Between line", lockoutLine: () => "Lockout line", palindromeLine: () => "Palindrome",
   difference: c => c.arg === 1 ? "White dot" : `Difference ${c.arg}`, ratio: c => c.arg === 2 ? "Black dot" : `Ratio ${c.arg}`,
@@ -249,6 +250,15 @@ function bad(c, v, j) {          // does the value just placed at position j bre
     case "lockoutLine": { const a = v[0], b = v[n - 1]; if (!a || !b) return false; if (Math.abs(a - b) < 4) return true; const lo = Math.min(a, b), hi = Math.max(a, b); for (let t = 1; t < n - 1; t++) if (v[t] && v[t] >= lo && v[t] <= hi) return true; return false; }
     case "palindromeLine": { const y = v[n - 1 - j]; return !!y && y !== x; }
     case "arrow": { let s = 0, rem = 0; for (let t = 1; t < n; t++) v[t] ? s += v[t] : rem++; return v[0] ? s + rem > v[0] || (rem === 0 && s !== v[0]) : s + rem > 9; }
+    case "cagePart": {
+      if (c.arg == null) return false;
+      let sm = 0, rem = 0; const used = new Set();
+      for (const y of v) y ? (sm += y, used.add(y)) : rem++;
+      if (rem) return sm + rem > c.arg;
+      if (sm === c.arg) return false;
+      let mn = 1; while (used.has(mn)) mn++;
+      return sm + mn > c.arg;            // more hidden cells would each need a new digit
+    }
     case "cage": { if (c.arg == null) return false; let s = 0, rem = 0; for (const y of v) y ? s += y : rem++; return s + rem > c.arg || s + 9 * rem < c.arg; }
     case "difference": return v[0] && v[1] && Math.abs(v[0] - v[1]) !== c.arg;
     case "ratio": return v[0] && v[1] && v[0] !== c.arg * v[1] && v[1] !== c.arg * v[0];
@@ -337,6 +347,16 @@ function solve(P) {
       if (sv.every(Boolean)) { c.key = c.key || "c" + c.id; out.push(c); continue; }
       if (PAIRK.has(c.kind) || c.kind === "quadruple") { if (sv.some(Boolean)) { c.key = c.key || "c" + c.id; out.push(c); } continue; }
       if (SINGLE.has(c.kind)) { if (sv[0]) { c.key = c.key || "c" + c.id; out.push(c); } continue; }
+      if (c.kind === "cage") {
+        const set = new Set(c.cells), known = c.cells.filter(i => vis[i] || ORTH(i).some(j => vis[j] && set.has(j)));
+        const lab = Math.min(...c.cells), arg = vis[lab] ? c.arg : null;
+        if (known.some(i => vis[i]) && (known.length >= 2 || arg != null)) {
+          const k = `${c.id}:k${known.join(".")}:${arg}`;
+          if (!visible.has(k)) { const sub = { id: c.id, kind: "cagePart", cells: known, arg, part: true, key: "p" + k }; sub.ord = [...known.keys()]; sub.conf = sub.ord.map((j, q) => sub.ord.slice(0, q)); visible.set(k, sub); }
+          out.push(visible.get(k));
+        }
+        continue;
+      }
       if (c.kind in RUNK) {
         let s = 0;
         for (let t = 0; t <= n; t++) {
