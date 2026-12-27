@@ -1,0 +1,733 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fog solver</title>
+<meta name="claude:search" content="A step-by-step solver for Fog of War sudoku puzzles from sudoku.coach. Paste a builder link or puzzle code and step through each deduction on a board where the fog lifts as digits are placed. Shows candidates, highlighted clues and short hints, like a sudoku walkthrough or solving coach.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@600&family=Baloo+Paaji+2:wght@400;600&family=Yrsa:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--ui:"IBM Plex Sans",system-ui,sans-serif;--hd:"IBM Plex Sans Condensed","IBM Plex Sans",sans-serif;--dig:"IBM Plex Sans",sans-serif;--bg:#fff;--ink:#16181d;--mute:#5d636d;--btn:#f3f4f6;--btnink:#16181d;--btnline:#d6d9de;--acc:#0c7d87;--accink:#fff;--card:#fff;--cpad:0;--cink:#16181d;--cmute:#5d636d;--cline:#d6d9de;--con:#f3f4f6;--fogtext:#0c7d87;--cell:#fff;--fog:#aab0b8;--bink:#16181d;--gline:#d6d9de;--digit:#0c7d87;--cand:#5d636d;--ref:#ffe48a;--hit:#c9f0e8;--bad:#d1342f}
+:root[data-skin=coach]{--ui:"Baloo Paaji 2",system-ui,sans-serif;--hd:"Baloo Paaji 2",system-ui,sans-serif;--dig:"Yrsa",Georgia,serif;--bg:#2f4275;--ink:#fff;--mute:#c2d5ff;--btn:#fff;--btnink:#1f2c4d;--btnline:#fff;--acc:#f5ae3d;--accink:#1f2c4d;--card:#fff;--cpad:16px;--cink:#1f2c4d;--cmute:#5b6a8f;--cline:#e3e7f0;--con:#fff4dd;--fogtext:#2f6fd0;--fog:#c9c9c9;--bink:#111;--gline:#b5b5b5;--digit:#2f6fd0;--cand:#55627f;--ref:#ffe9a8;--hit:#cfe6ff;--bad:#d9363e}
+:root[data-skin=system][data-theme=dark]{--bg:#15171a;--ink:#e9ebee;--mute:#9aa1ab;--btn:#1d2024;--btnink:#e9ebee;--btnline:#2f343a;--acc:#3fc2cc;--accink:#08262a;--card:#15171a;--cink:#e9ebee;--cmute:#9aa1ab;--cline:#2f343a;--con:#1d2024;--fogtext:#3fc2cc;--cell:#15171a;--fog:#3b4148;--bink:#e9ebee;--gline:#2f343a;--digit:#3fc2cc;--cand:#9aa1ab;--ref:#6b5a12;--hit:#14504a;--bad:#ff6b63;color-scheme:dark}
+@media (prefers-color-scheme:dark){:root[data-skin=system]:not([data-theme=light]){--bg:#15171a;--ink:#e9ebee;--mute:#9aa1ab;--btn:#1d2024;--btnink:#e9ebee;--btnline:#2f343a;--acc:#3fc2cc;--accink:#08262a;--card:#15171a;--cink:#e9ebee;--cmute:#9aa1ab;--cline:#2f343a;--con:#1d2024;--fogtext:#3fc2cc;--cell:#15171a;--fog:#3b4148;--bink:#e9ebee;--gline:#2f343a;--digit:#3fc2cc;--cand:#9aa1ab;--ref:#6b5a12;--hit:#14504a;--bad:#ff6b63;color-scheme:dark}}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--ui);overflow-x:clip}
+h1{font:600 clamp(32px,5vw,44px)/1.05 var(--hd);margin:0}
+button,input,textarea{font:inherit;color:inherit}
+button{min-height:44px;padding:0 16px;border-radius:6px;border:1px solid var(--btnline);background:var(--btn);color:var(--btnink);cursor:pointer}
+button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button.pri{background:var(--acc);border-color:var(--acc);color:var(--accink);font-weight:600}
+#board text{font-family:var(--dig)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{max-width:1240px;margin:0 auto;padding:24px 16px 12px;display:grid;gap:12px}
+header p{margin:0;color:var(--mute);max-width:70ch}
+#in{display:flex;gap:8px;flex-wrap:wrap}
+#code{flex:1 1 320px;min-height:44px;padding:10px 12px;border:1px solid var(--btnline);border-radius:6px;background:var(--cell);color:var(--bink);font-size:16px}
+#top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+#skin{display:flex;border-radius:6px;overflow:hidden;border:1px solid var(--btnline)}
+#skin button{border:0;border-radius:0;min-height:36px;font-size:14px}
+#skin button[aria-pressed=true]{background:var(--acc);color:var(--accink);font-weight:600}
+#msg{color:var(--bad);margin:0;min-height:1.5em}
+details{color:var(--mute);font-size:15px}
+details a{color:var(--acc);font-weight:600}
+</style>
+<header>
+  <div id="top"><h1>Fog solver</h1><div id="skin" role="group" aria-label="Look"><button type="button" data-s="coach">sudoku.coach</button><button type="button" data-s="light">Light</button><button type="button" data-s="system">System</button></div></div>
+  <p>Paste a sudoku.coach builder link or puzzle code. The solver only uses clues the fog has uncovered, and each digit it places clears the 3×3 around it. Given digits don't clear fog.</p>
+  <form id="in">
+    <input id="code" autocomplete="off" spellcheck="false" placeholder="https://sudoku.coach/en/construct/SCv7_32_…  or  SCv7_32_…" aria-label="Puzzle link or code">
+    <button class="pri" type="submit">Solve</button>
+    <button type="button" id="sample">Sample</button>
+  </form>
+  <p id="msg"></p>
+  <details>
+    <summary>Have a published /s/ link? Use the one-click bookmark</summary>
+    <p>This page isn't allowed to read sudoku.coach, so a /s/ link can't be pasted here. Instead, drag this to your bookmarks bar: <a id="bm" href="#">Open in fog solver</a> (or <button type="button" id="bmcopy" style="min-height:32px;padding:0 10px">copy the bookmark code</button> and make a bookmark from it). On any sudoku.coach puzzle or builder page, click the bookmark: this solver opens with that puzzle loaded, and its code is also copied in case you need to paste it.</p>
+  </details>
+</header>
+
+<style>
+main{max-width:1240px;margin:0 auto;padding:0 16px 40px;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:24px;align-items:start}
+@media(max-width:860px){main{grid-template-columns:minmax(0,1fr)}}
+#boardwrap{position:sticky;top:12px}
+@media(max-width:860px){#boardwrap{position:static}}
+#board{width:100%;height:auto;display:block;max-width:640px;margin:0 auto;touch-action:manipulation}
+#rules{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 0;justify-content:center}
+#rules span{font-size:13px;padding:3px 10px;border-radius:99px;background:var(--btn);color:var(--btnink)}
+#ctl{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px auto 0;max-width:640px}
+#ctl input[type=range]{flex:1 1 160px;accent-color:var(--acc);height:44px}
+#pos{font-variant-numeric:tabular-nums;color:var(--mute);font-size:14px;min-width:7ch;text-align:right}
+#opts{display:flex;gap:16px;flex-wrap:wrap;margin:8px auto 0;max-width:640px;font-size:15px;color:var(--mute)}
+#opts label{display:flex;gap:6px;align-items:center;min-height:44px;cursor:pointer}
+#opts input{accent-color:var(--acc);width:18px;height:18px}
+#side{background:var(--card);color:var(--cink);border-radius:10px;padding:var(--cpad)}
+#side h2{font:600 20px/1.2 var(--hd);margin:0 0 4px}
+#sum{color:var(--cmute);margin:0 0 12px;font-size:15px}
+#steps{list-style:none;margin:0;padding:0;max-height:78vh;overflow:auto;border-top:1px solid var(--cline)}
+#steps li{padding:10px 8px 10px 44px;border-bottom:1px solid var(--cline);position:relative;cursor:pointer;font-size:15px}
+#steps li::before{content:attr(data-n);position:absolute;left:8px;top:11px;font-size:13px;color:var(--cmute);font-variant-numeric:tabular-nums}
+#steps li.on{background:var(--con);box-shadow:inset 4px 0 0 var(--acc)}
+#steps li b{font-weight:600}
+#steps .d{display:block;color:var(--cmute);margin-top:2px}
+#steps .fogline{display:block;color:var(--fogtext);margin-top:2px;font-size:14px}
+#steps li.place b{color:var(--digit)}
+#steps li.end b{color:var(--bad)}
+.hide .d{display:none}.hide li.on .d,.hide li.show .d{display:block}
+#warn{color:var(--bad);font-size:14px;margin:0 0 8px}
+</style>
+<main>
+  <section id="boardwrap" aria-label="Board">
+    <svg id="board" viewBox="-8 -8 916 916" role="img" aria-label="Sudoku board"></svg>
+    <div id="rules"></div>
+    <div id="ctl">
+      <button type="button" id="first" aria-label="First step">⏮</button>
+      <button type="button" id="prev" aria-label="Previous step">◀</button>
+      <button type="button" id="play" aria-label="Play">▶ Play</button>
+      <button type="button" id="next" aria-label="Next step">▶</button>
+      <input type="range" id="slider" min="0" max="0" value="0" aria-label="Step">
+      <span id="pos">0 / 0</span>
+    </div>
+    <div id="opts">
+      <label><input type="checkbox" id="showcand" checked> Show candidates</label>
+      <label><input type="checkbox" id="hints"> Hints only (tap a step for details)</label>
+    </div>
+  </section>
+  <section id="side" aria-label="Solving steps">
+    <h2 id="title">Steps</h2>
+    <p id="sum">Paste a puzzle above, or try the sample.</p>
+    <p id="warn"></p>
+    <ol id="steps"></ol>
+  </section>
+</main>
+
+<script>
+{
+const SAMPLE = "SCv7_32_f3d8r4ubdq1j0425vtitdcs8o7r01mtabv86b5850n3rah40339il3fouud3sq4ts245q8gtpsuj6lqs81dl6fsp1s2kb3l0pmdmk7tqepobcd5d3eg7hfk0l6gm0eo4evn3q1c79o1s587ka7uh55bajbspfo180g58ici5p58gl904552u4us4nqqeak9pckunj6d6vkuc6eejtbnvvu0joib21nbk5tiv7m1qrfquec1iuos5i7lvnuda2lpmcp57ptnihph4a3fv72vo4874egfm4a6ouo6t6hdi5aqok6meiuths2m3f2ecm272nt7bsjii109ck268i9o26jr692vbu60v9qb3i4h1cmdm1car77bqlbrf53cu96v6p1rsgovp7i22b9luaeouje1c8eb664kpjio7hjbsl6sjd1s3malar8j5vfnoarhnvnrqso41qlt36lrs9h62ool7m6merm1neuu5cglkj4kkgctopnc4v7uqs1j86";
+const $ = id => document.getElementById(id);
+const NM = i => `r${(i / 9 | 0) + 1}c${i % 9 + 1}`;
+const BIT = d => 1 << (d - 1);
+const PC = new Uint8Array(512); for (let m = 1; m < 512; m++) PC[m] = PC[m >> 1] + (m & 1);
+const DIGS = m => { const o = []; for (let d = 1; d <= 9; d++) if (m & BIT(d)) o.push(d); return o; };
+const ONE = m => 31 - Math.clz32(m) + 1;
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const ORTH = i => { const r = i / 9 | 0, c = i % 9, o = []; if (r) o.push(i - 9); if (r < 8) o.push(i + 9); if (c) o.push(i - 1); if (c < 8) o.push(i + 1); return o; };
+
+// ---------- decoding ----------
+const B32 = "0123456789abcdefghijklmnopqrstuv";
+async function decode(text) {
+  const t = text.trim();
+  if (/sudoku\.coach\/[a-z]{2}\/s\//.test(t) || /\/s\/[A-Za-z0-9]+\/?$/.test(t))
+    throw new Error("This page can't open /s/ links itself. Use the “Open in fog solver” bookmark below on that puzzle's page instead.");
+  const m = t.match(/SCv\d+_32_([0-9a-v]+)/);
+  if (!m) throw new Error("No puzzle code found. Paste a builder link or a code starting SCv7_32_.");
+  const s = m[1], bytes = new Uint8Array(Math.floor(s.length * 5 / 8));
+  let acc = 0, bits = 0, k = 0;
+  for (const ch of s) { acc = (acc << 5) | B32.indexOf(ch); bits += 5; if (bits >= 8) { bits -= 8; if (k < bytes.length) bytes[k++] = (acc >> bits) & 255; } acc &= (1 << bits) - 1; }
+  const ds = new DecompressionStream("deflate"), w = ds.writable.getWriter(), r = ds.readable.getReader();
+  w.write(bytes).catch(() => {}); w.close().catch(() => {});
+  const parts = [];
+  try { for (;;) { const { value, done } = await r.read(); if (done) break; parts.push(value); } } catch (e) { if (!parts.length) throw new Error("Couldn't unpack that code."); }
+  const all = new Uint8Array(parts.reduce((a, p) => a + p.length, 0)); let o = 0; for (const p of parts) { all.set(p, o); o += p.length; }
+  return JSON.parse(new TextDecoder().decode(all));
+}
+
+// ---------- model ----------
+const RULE = {
+  cage: c => c.arg != null ? `digits sum to ${c.arg} and don't repeat` : "digits don't repeat",
+  whisper: () => "neighbours differ by at least 5",
+  entropicLine: () => "every 3 in a row has one low (1–3), one middle (4–6) and one high (7–9) digit",
+  modularLine: () => "every 3 in a row has different remainders mod 3",
+  thermometer: () => "digits increase from the bulb",
+  arrow: () => "the circle equals the sum along the arrow",
+  renban: () => "a set of consecutive digits in any order",
+  betweenLine: () => "digits lie strictly between the two end circles",
+  lockoutLine: () => "ends differ by at least 4 and the digits between are outside that range",
+  palindromeLine: () => "reads the same in both directions",
+  difference: c => `digits differ by ${c.arg}`,
+  ratio: c => `one digit is ${c.arg}× the other`,
+  twoCellSum: c => `the two digits sum to ${c.arg}`,
+  greaterLess: c => `the digit in ${NM(c.cells[0])} is smaller than the one in ${NM(c.cells[1])}`,
+  quadruple: c => `${c.arg.join(", ")} appear in these four cells`,
+  odd: () => "odd digit", even: () => "even digit",
+  minimum: () => "smaller than its orthogonal neighbours", maximum: () => "larger than its orthogonal neighbours",
+  ent4: () => "every 2×2 has a low, a middle and a high digit",
+  nonconsec: () => "orthogonal neighbours aren't consecutive",
+};
+const LABEL = {
+  cage: c => c.arg != null ? `Cage ${c.arg}` : "Cage", whisper: () => "German whisper", entropicLine: () => "Entropic line",
+  modularLine: () => "Modular line", thermometer: () => "Thermometer", arrow: () => "Arrow", renban: () => "Renban",
+  betweenLine: () => "Between line", lockoutLine: () => "Lockout line", palindromeLine: () => "Palindrome",
+  difference: c => c.arg === 1 ? "White dot" : `Difference ${c.arg}`, ratio: c => c.arg === 2 ? "Black dot" : `Ratio ${c.arg}`,
+  twoCellSum: c => c.arg === 10 ? "X" : c.arg === 5 ? "V" : `Sum ${c.arg}`, greaterLess: () => "Inequality", quadruple: () => "Quadruple",
+  odd: () => "Odd circle", even: () => "Even square", minimum: () => "Minimum", maximum: () => "Maximum",
+  ent4: () => "Global entropy", nonconsec: () => "Non-consecutive",
+};
+const PAIRK = new Set(["difference", "ratio", "twoCellSum", "greaterLess", "nonconsec"]);
+const RUNK = { whisper: 2, thermometer: 2, entropicLine: 3, modularLine: 3 };
+const SINGLE = new Set(["odd", "even", "minimum", "maximum"]);
+const COSMETIC = /^cosmetic/;
+const GLOBALS = { antiKnight: "Anti-knight", antiKing: "Anti-king", globalEntropy: "Global entropy", diagonalNegative: "Diagonal ↘", diagonalPositive: "Diagonal ↗", nonconsecutive: "Non-consecutive", fog: "Fog of war" };
+
+function build(J) {
+  const units = [], uname = [], regionOf = new Int16Array(81).fill(-1), warn = [];
+  for (let r = 0; r < 9; r++) { units.push([...Array(9)].map((_, c) => r * 9 + c)); uname.push(`row ${r + 1}`); }
+  for (let c = 0; c < 9; c++) { units.push([...Array(9)].map((_, r) => r * 9 + c)); uname.push(`column ${c + 1}`); }
+  const regions = [];
+  if (!("regions" in J)) for (let b = 0; b < 9; b++) regions.push([...Array(9)].map((_, k) => ((b / 3 | 0) * 3 + (k / 3 | 0)) * 9 + (b % 3) * 3 + k % 3));
+  else if (Array.isArray(J.regions)) for (const g of J.regions) if (Array.isArray(g) && g.length) regions.push(g.map(Number));
+  const gcs = J.givenConstraints || [];
+  for (const g of gcs) if (g.type === "region") for (const s of g.segments) regions.push(s.cells.slice());
+  const boxes = !("regions" in J);
+  regions.forEach((g, k) => { g.forEach(i => regionOf[i] = k); if (g.length === 9) { units.push(g); uname.push(boxes ? `box ${k + 1}` : `region ${k + 1}`); } });
+  const peerOff = [], clues = [], rules = [];
+  let fogStart = null, id = 0;
+  for (const g of gcs) {
+    const t = g.type;
+    if (COSMETIC.test(t) || t === "region") continue;
+    if (t === "fog") { fogStart = new Set(g.segments.flatMap(s => s.cells)); rules.push(GLOBALS.fog); continue; }
+    if (t === "antiKnight") { peerOff.push([1, 2], [2, 1], [-1, 2], [-2, 1], [1, -2], [2, -1], [-1, -2], [-2, -1]); rules.push(GLOBALS[t]); continue; }
+    if (t === "antiKing") { peerOff.push([1, 1], [1, -1], [-1, 1], [-1, -1]); rules.push(GLOBALS[t]); continue; }
+    if (t === "diagonalNegative") { units.push([...Array(9)].map((_, k) => k * 10)); uname.push("the ↘ diagonal"); rules.push(GLOBALS[t]); continue; }
+    if (t === "diagonalPositive") { units.push([...Array(9)].map((_, k) => k * 9 + 8 - k)); uname.push("the ↗ diagonal"); rules.push(GLOBALS[t]); continue; }
+    if (t === "globalEntropy") { rules.push(GLOBALS[t]); for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) { const i = r * 9 + c; clues.push({ id: id++, kind: "ent4", cells: [i, i + 1, i + 9, i + 10], glob: true }); } continue; }
+    if (t === "nonconsecutive") { rules.push(GLOBALS[t]); for (let i = 0; i < 81; i++) for (const j of ORTH(i)) if (j > i) clues.push({ id: id++, kind: "nonconsec", cells: [i, j], glob: true }); continue; }
+    if (!(t in RULE)) { warn.push(t); continue; }
+    for (const s of g.segments) {
+      const p = s.parameters || {}, cells = s.cells.map(Number);
+      const c = { id: id++, kind: t, cells };
+      if (t === "cage") c.arg = p.sum != null && p.sum !== "" ? +p.sum : null;
+      if (t === "difference") c.arg = p.difference != null ? +p.difference : 1;
+      if (t === "ratio") c.arg = p.ratio != null ? +p.ratio : 2;
+      if (t === "twoCellSum") c.arg = +p.sum;
+      if (t === "quadruple") { const a = cells[0]; c.cells = [a, a + 1, a + 9, a + 10]; c.arg = String(p.digits || "").split("").map(Number).filter(Boolean); c.corner = a; }
+      if (t === "minimum" || t === "maximum") { for (const i of cells) clues.push({ id: id++, kind: t, cells: [i, ...ORTH(i)] }); id++; continue; }
+      if (t === "odd" || t === "even") { for (const i of cells) clues.push({ id: id++, kind: t, cells: [i] }); continue; }
+      if (t === "betweenLine" || t === "lockoutLine") c.order = [0, cells.length - 1, ...cells.slice(1, -1).map((_, k) => k + 1)];
+      clues.push(c);
+    }
+  }
+  const peers = [...Array(81)].map(() => new Set());
+  for (const u of units) for (const a of u) for (const b of u) if (a !== b) peers[a].add(b);
+  for (let i = 0; i < 81; i++) { const r = i / 9 | 0, c = i % 9; for (const [dr, dc] of peerOff) { const R = r + dr, C = c + dc; if (R >= 0 && R < 9 && C >= 0 && C < 9) peers[i].add(R * 9 + C); } }
+  for (const c of clues) {
+    const n = c.cells.length, ord = c.order || [...Array(n).keys()];
+    c.ord = ord; c.conf = ord.map((j, t) => ord.slice(0, t).filter(k => peers[c.cells[j]].has(c.cells[k]) || (c.kind === "cage" || c.kind === "renban")));
+  }
+  let givens = new Int8Array(81);
+  const gd = J.givenDigits;
+  if (typeof gd === "string") for (let i = 0; i < 81 && i < gd.length; i++) { const d = +gd[i]; if (d >= 1 && d <= 9) givens[i] = d; }
+  else if (Array.isArray(gd)) gd.forEach((d, i) => { d = +d; if (d >= 1 && d <= 9 && i < 81) givens[i] = d; });
+  // units that share 2+ cells, for pointing/claiming
+  const pairs = [];
+  for (let a = 0; a < units.length; a++) for (let b = 0; b < units.length; b++) if (a !== b) { const sb = new Set(units[b]); const inter = units[a].filter(i => sb.has(i)); if (inter.length >= 2) pairs.push([a, b, new Set(inter)]); }
+  return { units, uname, regionOf, regions, boxes, peers, clues, fogStart, givens, rules, warn: [...new Set(warn)], pairs };
+}
+
+// ---------- clue logic ----------
+const grp = x => (x - 1) / 3 | 0;
+function bad(c, v, j) {          // does the value just placed at position j break a relation with already-placed positions?
+  const n = v.length, x = v[j], k = c.kind;
+  switch (k) {
+    case "thermometer": return (j > 0 && v[j - 1] && v[j - 1] >= x) || (j < n - 1 && v[j + 1] && x >= v[j + 1]);
+    case "whisper": return (j > 0 && v[j - 1] && Math.abs(v[j - 1] - x) < 5) || (j < n - 1 && v[j + 1] && Math.abs(x - v[j + 1]) < 5);
+    case "entropicLine": case "modularLine": {
+      const f = k === "entropicLine" ? grp : (y => y % 3);
+      for (let s = Math.max(0, j - 2); s <= Math.min(j, n - 3); s++) { const a = v[s], b = v[s + 1], d = v[s + 2]; if (a && b && d && new Set([f(a), f(b), f(d)]).size < 3) return true; if (a && b && f(a) === f(b) || b && d && f(b) === f(d) || a && d && f(a) === f(d)) return true; }
+      return false;
+    }
+    case "renban": { let lo = 10, hi = 0; for (const y of v) if (y) { lo = Math.min(lo, y); hi = Math.max(hi, y); } return hi - lo > n - 1; }
+    case "betweenLine": { const a = v[0], b = v[n - 1]; if (!a || !b) return false; if (n > 2 && Math.abs(a - b) < 2) return true; const lo = Math.min(a, b), hi = Math.max(a, b); for (let t = 1; t < n - 1; t++) if (v[t] && !(v[t] > lo && v[t] < hi)) return true; return false; }
+    case "lockoutLine": { const a = v[0], b = v[n - 1]; if (!a || !b) return false; if (Math.abs(a - b) < 4) return true; const lo = Math.min(a, b), hi = Math.max(a, b); for (let t = 1; t < n - 1; t++) if (v[t] && v[t] >= lo && v[t] <= hi) return true; return false; }
+    case "palindromeLine": { const y = v[n - 1 - j]; return !!y && y !== x; }
+    case "arrow": { let s = 0, rem = 0; for (let t = 1; t < n; t++) v[t] ? s += v[t] : rem++; return v[0] ? s + rem > v[0] || (rem === 0 && s !== v[0]) : s + rem > 9; }
+    case "cage": { if (c.arg == null) return false; let s = 0, rem = 0; for (const y of v) y ? s += y : rem++; return s + rem > c.arg || s + 9 * rem < c.arg; }
+    case "difference": return v[0] && v[1] && Math.abs(v[0] - v[1]) !== c.arg;
+    case "ratio": return v[0] && v[1] && v[0] !== c.arg * v[1] && v[1] !== c.arg * v[0];
+    case "twoCellSum": return v[0] && v[1] && v[0] + v[1] !== c.arg;
+    case "greaterLess": return v[0] && v[1] && v[0] >= v[1];
+    case "nonconsec": return v[0] && v[1] && Math.abs(v[0] - v[1]) === 1;
+    case "odd": return x % 2 === 0;
+    case "even": return x % 2 === 1;
+    case "minimum": return j === 0 ? v.some((y, t) => t && y && y <= x) : (v[0] && v[0] >= x);
+    case "maximum": return j === 0 ? v.some((y, t) => t && y && y >= x) : (v[0] && v[0] <= x);
+    case "quadruple": { const need = c.arg.slice(); let rem = 0; for (const y of v) { if (!y) { rem++; continue; } const t = need.indexOf(y); if (t >= 0) need.splice(t, 1); } return need.length > rem; }
+    case "ent4": { const g = new Set(); let rem = 0; for (const y of v) y ? g.add(grp(y)) : rem++; return g.size + rem < 3; }
+  }
+  return false;
+}
+const GAC = new Map();
+function gac(c, cand) {
+  const n = c.cells.length, doms = c.cells.map(i => cand[i]);
+  const key = c.key + "|" + doms.join(",");
+  if (GAC.has(key)) return GAC.get(key);
+  const v = new Array(n).fill(0), supp = new Array(n).fill(0), ord = c.ord, ds = doms.map(DIGS);
+  let nodes = 0, aborted = false;
+  const rec = t => {
+    if (aborted) return;
+    if (t === n) { for (let i = 0; i < n; i++) supp[i] |= BIT(v[i]); return; }
+    const j = ord[t];
+    for (const x of ds[j]) {
+      if (++nodes > 400000) { aborted = true; return; }
+      if (c.conf[t].some(k => v[k] === x)) continue;
+      v[j] = x;
+      if (!bad(c, v, j)) rec(t + 1);
+      v[j] = 0;
+    }
+  };
+  rec(0);
+  const out = aborted ? null : supp;
+  GAC.set(key, out);
+  return out;
+}
+
+function gac2(a, b, cand, peers) {
+  const cells = [...new Set([...a.cells, ...b.cells])], n = cells.length;
+  const key = a.key + "&" + b.key + "|" + cells.map(i => cand[i]).join(",");
+  if (GAC.has(key)) return GAC.get(key);
+  const pa = a.cells.map(i => cells.indexOf(i)), pb = b.cells.map(i => cells.indexOf(i));
+  const va = new Array(a.cells.length).fill(0), vb = new Array(b.cells.length).fill(0);
+  const ds = cells.map(i => DIGS(cand[i])), v = new Array(n).fill(0), supp = new Array(n).fill(0);
+  const dist = (c, x, y) => c.kind === "cage" || c.kind === "renban";
+  const conf = cells.map((i, t) => cells.slice(0, t).map((_, k) => k).filter(k => peers[i].has(cells[k]) || (a.cells.includes(i) && a.cells.includes(cells[k]) && dist(a)) || (b.cells.includes(i) && b.cells.includes(cells[k]) && dist(b))));
+  const ia = cells.map(i => a.cells.indexOf(i)), ib = cells.map(i => b.cells.indexOf(i));
+  let nodes = 0, aborted = false;
+  const fin = (c, w) => { for (let j = 0; j < w.length; j++) if (bad(c, w, j)) return false; return true; };
+  const rec = t => {
+    if (aborted) return;
+    if (t === n) { if (fin(a, va) && fin(b, vb)) for (let i = 0; i < n; i++) supp[i] |= BIT(v[i]); return; }
+    for (const x of ds[t]) {
+      if (++nodes > 300000) { aborted = true; return; }
+      if (conf[t].some(k => v[k] === x)) continue;
+      v[t] = x;
+      let ok = true;
+      if (ia[t] >= 0) { va[ia[t]] = x; if (bad(a, va, ia[t])) ok = false; }
+      if (ok && ib[t] >= 0) { vb[ib[t]] = x; if (bad(b, vb, ib[t])) ok = false; }
+      if (ok) rec(t + 1);
+      if (ia[t] >= 0) va[ia[t]] = 0; if (ib[t] >= 0) vb[ib[t]] = 0; v[t] = 0;
+    }
+  };
+  rec(0);
+  const out = aborted ? null : { cells, supp };
+  GAC.set(key, out);
+  return out;
+}
+
+// ---------- solver ----------
+function solve(P) {
+  GAC.clear();
+  const cand = new Int16Array(81).fill(511), val = new Int8Array(81), mine = new Uint8Array(81);
+  const fog = !!P.fogStart, vis = new Uint8Array(81);
+  if (fog) for (const i of P.fogStart) vis[i] = 1; else vis.fill(1);
+  const steps = [];
+  const visible = new Map();
+  function visibleClues() {
+    const out = [];
+    for (const c of P.clues) {
+      if (c.glob) { c.key = c.key || "g" + c.id; out.push(c); continue; }
+      const n = c.cells.length, sv = c.cells.map(i => vis[i]);
+      if (sv.every(Boolean)) { c.key = c.key || "c" + c.id; out.push(c); continue; }
+      if (PAIRK.has(c.kind) || c.kind === "quadruple") { if (sv.some(Boolean)) { c.key = c.key || "c" + c.id; out.push(c); } continue; }
+      if (SINGLE.has(c.kind)) { if (sv[0]) { c.key = c.key || "c" + c.id; out.push(c); } continue; }
+      if (c.kind in RUNK) {
+        let s = 0;
+        for (let t = 0; t <= n; t++) {
+          if (t < n && sv[t]) continue;
+          const a = Math.max(0, s - 1), b = Math.min(n, t + 1);       // a line leaving a visible cell shows which fogged cell it heads into
+          const dirOk = c.kind !== "thermometer" || s === 0 || t === n;   // a thermometer's direction is known only if its bulb or tip shows
+          if (t > s && dirOk && b - a >= RUNK[c.kind]) {
+            const k = `${c.id}:${a}-${b}`;
+            if (!visible.has(k)) { const sub = { ...c, cells: c.cells.slice(a, b), part: true, key: "p" + k }; const m = sub.cells.length; sub.ord = [...Array(m).keys()]; sub.conf = sub.ord.map((j, q) => sub.ord.slice(0, q).filter(z => P.peers[sub.cells[j]].has(sub.cells[z]))); visible.set(k, sub); }
+            out.push(visible.get(k));
+          }
+          s = t + 1;
+        }
+      }
+    }
+    return out;
+  }
+  const shownSet = new Set();
+  function newlyShown() {           // clues the player can now see (fully or in part) for the first time
+    const names = [];
+    for (const c of P.clues) {
+      if (c.glob || shownSet.has(c.id)) continue;
+      if (c.cells.some(i => vis[i])) { shownSet.add(c.id); names.push(LABEL[c.kind](c)); }
+    }
+    return names;
+  }
+  function place(i, d) {
+    val[i] = d; cand[i] = BIT(d);
+    for (const q of P.peers[i]) if (!val[q]) cand[q] &= ~BIT(d);
+  }
+  function reveal(i) {
+    if (!fog) return [];
+    const r = i / 9 | 0, c = i % 9, nw = [];
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const R = r + a, C = c + b; if (R >= 0 && R < 9 && C >= 0 && C < 9 && !vis[R * 9 + C]) { vis[R * 9 + C] = 1; nw.push(R * 9 + C); } }
+    return nw;
+  }
+  function snap(s) {
+    s.cand = cand.slice(); s.val = val.slice(); s.vis = vis.slice(); s.mine = mine.slice();
+    steps.push(s);
+  }
+  function givenSweep() {
+    const g = [];
+    for (let i = 0; i < 81; i++) if (P.givens[i] && vis[i] && !val[i]) { place(i, P.givens[i]); g.push(i); }
+    return g;
+  }
+  givenSweep(); newlyShown();
+  const startVis = vis.reduce((a, b) => a + b, 0);
+  snap({ hint: "Start", detail: fog ? `${startVis} cell${startVis === 1 ? "" : "s"} uncovered at the start.` : "No fog in this puzzle.", focus: [], refs: [], elim: [] });
+
+  const empty = () => { for (let i = 0; i < 81; i++) if (!cand[i]) return i; return -1; };
+  function doPlace(i, d, hint, detail, refs) {
+    place(i, d); mine[i] = 1;
+    const nw = reveal(i);
+    let fogline = "";
+    if (nw.length) {
+      const gs = givenSweep(), names = newlyShown();
+      fogline = `Fog clears around ${NM(i)}` + (names.length ? `: ${summarise(names)} come${names.length === 1 ? "s" : ""} into view` : "") + (gs.length ? `; given ${gs.map(g => `${NM(g)}=${val[g]}`).join(", ")} appear${gs.length === 1 ? "s" : ""}` : "") + ".";
+    }
+    snap({ hint, detail, fogline, focus: [i], refs: refs || [], elim: [], place: [i, d], kind: "place" });
+  }
+  function summarise(names) { const cnt = {}; for (const n of names) cnt[n] = (cnt[n] || 0) + 1; return Object.entries(cnt).map(([n, k]) => k > 1 ? `${k}× ${n.toLowerCase()}` : n.toLowerCase()).join(", "); }
+  function elimStep(el, hint, detail, refs) {
+    for (const [i, m] of el) cand[i] &= ~m;
+    snap({ hint, detail, fogline: "", focus: el.map(e => e[0]), refs: refs || [], elim: el });
+  }
+  const elimText = el => el.map(([i, m]) => `${NM(i)} ≠ ${DIGS(m).join(",")}`).join("; ");
+
+  const techs = [
+    function nakedSingle() {
+      for (let i = 0; i < 81; i++) if (!val[i] && PC[cand[i]] === 1) {
+        const d = ONE(cand[i]);
+        doPlace(i, d, `${NM(i)} = ${d}`, "Naked single: it's the only candidate left in the cell.", []);
+        return true;
+      }
+    },
+    function hiddenSingle() {
+      for (let u = 0; u < P.units.length; u++) {
+        const U = P.units[u];
+        for (let d = 1; d <= 9; d++) {
+          if (U.some(i => val[i] === d)) continue;
+          const ps = U.filter(i => cand[i] & BIT(d));
+          if (ps.length === 1) { doPlace(ps[0], d, `${NM(ps[0])} = ${d}`, `Hidden single: the only place for ${d} in ${P.uname[u]}.`, U); return true; }
+        }
+      }
+    },
+    function clues() {
+      for (const c of visibleClues()) {
+        if (c.cells.every(i => val[i])) continue;
+        const s = gac(c, cand);
+        if (!s) continue;
+        const el = [];
+        c.cells.forEach((i, t) => { if (!val[i]) { const m = cand[i] & ~s[t]; if (m) el.push([i, m]); } });
+        if (el.length) {
+          const where = c.glob ? `${c.cells.map(NM).join(", ")}` : c.part ? `part ${NM(c.cells[0])}–${NM(c.cells[c.cells.length - 1])}` : c.cells.length <= 4 ? c.cells.map(NM).join(", ") : `${NM(c.cells[0])}–${NM(c.cells[c.cells.length - 1])}`;
+          elimStep(el, `${LABEL[c.kind](c)} (${where})`, `${cap(RULE[c.kind](c))}: ${elimText(el)}.`, c.cells);
+          return true;
+        }
+      }
+    },
+    function pointing() {
+      for (const [a, b, inter] of P.pairs) {
+        const A = P.units[a];
+        for (let d = 1; d <= 9; d++) {
+          if (A.some(i => val[i] === d)) continue;
+          const ps = A.filter(i => !val[i] && cand[i] & BIT(d));
+          if (ps.length < 2 || !ps.every(i => inter.has(i))) continue;
+          const el = P.units[b].filter(i => !inter.has(i) && !val[i] && cand[i] & BIT(d)).map(i => [i, BIT(d)]);
+          if (el.length) { elimStep(el, `${d} in ${P.uname[a]} is locked to ${P.uname[b]}`, `Every ${d} candidate in ${P.uname[a]} is also in ${P.uname[b]}, so the rest of ${P.uname[b]} can't be ${d}: ${elimText(el)}.`, ps); return true; }
+        }
+      }
+    },
+    function seesAll() {
+      for (let u = 0; u < P.units.length; u++) {
+        const U = P.units[u];
+        for (let d = 1; d <= 9; d++) {
+          if (U.some(i => val[i] === d)) continue;
+          const ps = U.filter(i => cand[i] & BIT(d));
+          if (ps.length < 2 || ps.length > 4) continue;
+          const el = [];
+          for (let q = 0; q < 81; q++) if (!val[q] && cand[q] & BIT(d) && !ps.includes(q) && ps.every(p => P.peers[p].has(q))) el.push([q, BIT(d)]);
+          if (el.length) { elimStep(el, `Every ${d} in ${P.uname[u]} sees ${el.map(e => NM(e[0])).join(", ")}`, `Wherever ${d} goes in ${P.uname[u]}, it rules out: ${elimText(el)}.`, ps); return true; }
+        }
+      }
+    },
+    function subsets() {
+      for (const k of [2, 3]) for (let u = 0; u < P.units.length; u++) {
+        const U = P.units[u], free = U.filter(i => !val[i]);
+        for (const combo of combos(free, k)) {
+          const m = combo.reduce((a, i) => a | cand[i], 0);
+          if (PC[m] !== k) continue;
+          const el = free.filter(i => !combo.includes(i) && cand[i] & m).map(i => [i, cand[i] & m]);
+          if (el.length) { elimStep(el, `Naked ${k === 2 ? "pair" : "triple"} {${DIGS(m).join("")}} in ${P.uname[u]}`, `${combo.map(NM).join(", ")} hold only ${DIGS(m).join(",")}, so nothing else in ${P.uname[u]} can: ${elimText(el)}.`, combo); return true; }
+        }
+        const digs = [1, 2, 3, 4, 5, 6, 7, 8, 9].filter(d => !U.some(i => val[i] === d));
+        for (const ds of combos(digs, k)) {
+          const m = ds.reduce((a, d) => a | BIT(d), 0), cells = free.filter(i => cand[i] & m);
+          if (cells.length !== k || !ds.every(d => cells.some(i => cand[i] & BIT(d)))) continue;
+          const el = cells.filter(i => cand[i] & ~m).map(i => [i, cand[i] & ~m]);
+          if (el.length) { elimStep(el, `Hidden ${k === 2 ? "pair" : "triple"} {${ds.join("")}} in ${P.uname[u]}`, `${ds.join(",")} can only go in ${cells.map(NM).join(", ")} in ${P.uname[u]}, so those cells hold nothing else: ${elimText(el)}.`, cells); return true; }
+        }
+      }
+    },
+    function pairsOfClues() {
+      const vc = visibleClues().filter(c => !c.cells.every(i => val[i]));
+      for (let x = 0; x < vc.length; x++) for (let y = x + 1; y < vc.length; y++) {
+        const a = vc[x], b = vc[y];
+        if (a.glob && b.glob) continue;
+        if (!a.cells.some(i => b.cells.includes(i) || b.cells.some(j => P.peers[i].has(j)))) continue;
+        if (a.cells.length + b.cells.length > 12) continue;
+        const r = gac2(a, b, cand, P.peers);
+        if (!r) continue;
+        const el = [];
+        r.cells.forEach((i, t) => { if (!val[i]) { const m = cand[i] & ~r.supp[t]; if (m) el.push([i, m]); } });
+        if (el.length) { elimStep(el, `${LABEL[a.kind](a)} + ${LABEL[b.kind](b)} together`, `Combining ${LABEL[a.kind](a).toLowerCase()} (${RULE[a.kind](a)}) with ${LABEL[b.kind](b).toLowerCase()} (${RULE[b.kind](b)}): ${elimText(el)}.`, r.cells); return true; }
+      }
+    },
+    function xwing() {
+      for (let d = 1; d <= 9; d++) for (const rows of [true, false]) {
+        const pos = [];
+        for (let a = 0; a < 9; a++) { const U = P.units[rows ? a : 9 + a]; if (U.some(i => val[i] === d)) continue; const ps = U.filter(i => cand[i] & BIT(d)); if (ps.length === 2) pos.push([a, ps.map(i => rows ? i % 9 : i / 9 | 0), ps]); }
+        for (let x = 0; x < pos.length; x++) for (let y = x + 1; y < pos.length; y++) {
+          if (pos[x][1].join() !== pos[y][1].join()) continue;
+          const el = [];
+          for (const k of pos[x][1]) for (const i of P.units[rows ? 9 + k : k]) { const line = rows ? i / 9 | 0 : i % 9; if (line !== pos[x][0] && line !== pos[y][0] && !val[i] && cand[i] & BIT(d)) el.push([i, BIT(d)]); }
+          if (el.length) { elimStep(el, `X-wing on ${d}`, `${d} in ${rows ? "rows" : "columns"} ${pos[x][0] + 1} and ${pos[y][0] + 1} is limited to the same two ${rows ? "columns" : "rows"}: ${elimText(el)}.`, [...pos[x][2], ...pos[y][2]]); return true; }
+        }
+      }
+    },
+    function forcing() {
+      const vc = visibleClues();
+      let best = null;
+      const order = [];
+      for (let i = 0; i < 81; i++) if (vis[i] && !val[i] && PC[cand[i]] > 1) order.push(i);
+      order.sort((a, b) => PC[cand[a]] - PC[cand[b]]);
+      for (const i of order) for (const d of DIGS(cand[i])) {
+        const r = trial(i, d, vc, best ? best.n : 60);
+        if (r && (!best || r.n < best.n)) best = { i, d, ...r };
+      }
+      if (!best) return false;
+      const chain = best.trail.slice(0, 10).map(([j, x]) => `${NM(j)}=${x}`).join(", ") + (best.trail.length > 10 ? ", …" : "");
+      elimStep([[best.i, BIT(best.d)]], `${NM(best.i)} can't be ${best.d} (contradiction)`, `Suppose ${NM(best.i)} = ${best.d}.` + (chain ? ` Then ${chain}.` : "") + ` ${best.why}. So ${NM(best.i)} ≠ ${best.d}.`, [best.i, ...best.trail.map(t => t[0])]);
+      return true;
+    },
+  ];
+  function trial(i0, d0, vc, limit) {
+    const c = cand.slice(), v = val.slice(), trail = [];
+    let n = 0;
+    const put = (i, d) => { v[i] = d; c[i] = BIT(d); for (const q of P.peers[i]) if (!v[q]) c[q] &= ~BIT(d); };
+    put(i0, d0);
+    for (;;) {
+      if (++n > limit) return null;
+      for (let i = 0; i < 81; i++) if (!c[i]) return { n, trail, why: `That leaves ${NM(i)} with no candidates` };
+      let ch = false;
+      for (let i = 0; i < 81 && !ch; i++) if (!v[i] && PC[c[i]] === 1) { const d = ONE(c[i]); put(i, d); trail.push([i, d]); ch = true; }
+      if (ch) continue;
+      for (let u = 0; u < P.units.length && !ch; u++) {
+        const U = P.units[u];
+        for (let d = 1; d <= 9 && !ch; d++) {
+          if (U.some(i => v[i] === d)) continue;
+          const ps = U.filter(i => c[i] & BIT(d));
+          if (!ps.length) return { n, trail, why: `That leaves nowhere for ${d} in ${P.uname[u]}` };
+          if (ps.length === 1) { put(ps[0], d); trail.push([ps[0], d]); ch = true; }
+        }
+      }
+      if (ch) continue;
+      for (const cl of vc) {
+        if (cl.cells.every(i => v[i])) { if (cl.cells.some((i, t) => bad(cl, cl.cells.map(j => v[j]), t))) return { n, trail, why: `That breaks the ${LABEL[cl.kind](cl).toLowerCase()} at ${NM(cl.cells[0])}` }; continue; }
+        const sp = gac(cl, c);
+        if (!sp) continue;
+        let any = false;
+        cl.cells.forEach((i, t) => { if (!v[i] && c[i] & ~sp[t]) { c[i] &= sp[t]; any = true; } });
+        if (any) { if (cl.cells.some(i => !c[i])) return { n, trail, why: `That leaves the ${LABEL[cl.kind](cl).toLowerCase()} at ${NM(cl.cells[0])} impossible to fill` }; ch = true; break; }
+      }
+      if (!ch) return null;
+    }
+  }
+  let result = "stuck";
+  for (let guard = 0; guard < 3000; guard++) {
+    if (val.every(Boolean)) { result = "solved"; break; }
+    const e = empty();
+    if (e >= 0) { result = "broken"; snap({ hint: "Contradiction", detail: `${NM(e)} has no candidates left. Part of this puzzle probably uses a rule this solver doesn't know.`, focus: [e], refs: [], elim: [], kind: "end" }); break; }
+    if (!techs.some(f => f())) break;
+  }
+  if (result === "solved") snap({ hint: "Solved", detail: "Every cell is filled.", focus: [], refs: [], elim: [], kind: "end" });
+  if (result === "stuck") snap({ hint: "Stuck", detail: fog ? "No further deduction found from the uncovered clues. Even trying each candidate for a contradiction found nothing." : "No further deduction found with the techniques this solver has.", focus: [], refs: [], elim: [], kind: "end" });
+  return { steps, result };
+}
+const cap = s => s[0].toUpperCase() + s.slice(1);
+function* combos(a, k, s = 0, pre = []) { if (pre.length === k) { yield pre; return; } for (let i = s; i < a.length; i++) yield* combos(a, k, i + 1, [...pre, a[i]]); }
+
+// ---------- drawing ----------
+const S = 100, cx = i => (i % 9) * S + S / 2, cy = i => (i / 9 | 0) * S + S / 2;
+const LINESTYLE = { whisper: ["#64c46e", 14], entropicLine: ["#f0a868", 14], modularLine: ["#7fb3e0", 14], renban: ["#c58ce0", 14], betweenLine: ["#79a8d8", 6], lockoutLine: ["#d88a8a", 6], palindromeLine: ["#a5abb3", 14], thermometer: ["#b9bec5", 22], arrow: ["#8b9099", 5] };
+function draw(P, st, prev) {
+  const vis = st.vis, out = [];
+  const showCand = $("showcand").checked;
+  out.push(`<rect x="-8" y="-8" width="916" height="916" fill="var(--cell)"/>`);
+  for (let i = 0; i < 81; i++) {
+    let f = vis[i] ? "var(--cell)" : "var(--fog)";
+    if (st.refs.includes(i)) f = "var(--ref)";
+    if (st.focus.includes(i)) f = "var(--hit)";
+    out.push(`<rect x="${(i % 9) * S}" y="${(i / 9 | 0) * S}" width="${S}" height="${S}" fill="${f}"/>`);
+  }
+  // lines (only segments with both ends uncovered)
+  for (const c of P.clues) {
+    if (!(c.kind in LINESTYLE)) continue;
+    const [col, w] = LINESTYLE[c.kind];
+    const segs = [];
+    for (let t = 0; t + 1 < c.cells.length; t++) { const a = c.cells[t], b = c.cells[t + 1]; if (vis[a] && vis[b]) segs.push(`M${cx(a)} ${cy(a)}L${cx(b)} ${cy(b)}`); else if (vis[a] || vis[b]) { const [p, q] = vis[a] ? [a, b] : [b, a]; segs.push(`M${cx(p)} ${cy(p)}L${(cx(p) + cx(q)) / 2} ${(cy(p) + cy(q)) / 2}`); } }
+    if (segs.length) out.push(`<path d="${segs.join("")}" stroke="${col}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity=".85"/>`);
+    const a = c.cells[0], z = c.cells[c.cells.length - 1];
+    if (c.kind === "thermometer" && vis[a]) out.push(`<circle cx="${cx(a)}" cy="${cy(a)}" r="30" fill="${col}"/>`);
+    if (c.kind === "arrow" && vis[a]) out.push(`<circle cx="${cx(a)}" cy="${cy(a)}" r="38" fill="none" stroke="${col}" stroke-width="5"/>`);
+    if (c.kind === "arrow" && vis[z] && c.cells.length > 1 && vis[c.cells[c.cells.length - 2]]) { const y = c.cells[c.cells.length - 2], ang = Math.atan2(cy(z) - cy(y), cx(z) - cx(y)); const p = (k) => `${cx(z) + 18 * Math.cos(ang + k)} ${cy(z) + 18 * Math.sin(ang + k)}`; out.push(`<path d="M${p(2.5)}L${cx(z) + 0} ${cy(z)}L${p(-2.5)}" stroke="${col}" stroke-width="5" fill="none"/>`); }
+    if (c.kind === "betweenLine") for (const e of [a, z]) if (vis[e]) out.push(`<circle cx="${cx(e)}" cy="${cy(e)}" r="36" fill="var(--cell)" stroke="${col}" stroke-width="5"/>`);
+    if (c.kind === "lockoutLine") for (const e of [a, z]) if (vis[e]) out.push(`<rect x="${cx(e) - 34}" y="${cy(e) - 34}" width="68" height="68" transform="rotate(45 ${cx(e)} ${cy(e)})" fill="var(--cell)" stroke="${col}" stroke-width="5"/>`);
+  }
+  // grid
+  for (let k = 0; k <= 9; k++) out.push(`<path d="M${k * S} 0V900M0 ${k * S}H900" stroke="var(--gline)" stroke-width="2"/>`);
+  const thick = [];
+  for (let i = 0; i < 81; i++) {
+    const r = i / 9 | 0, c = i % 9;
+    if (c < 8 && P.regionOf[i] !== P.regionOf[i + 1] && P.regions.length) thick.push(`M${(c + 1) * S} ${r * S}v${S}`);
+    if (r < 8 && P.regionOf[i] !== P.regionOf[i + 9] && P.regions.length) thick.push(`M${c * S} ${(r + 1) * S}h${S}`);
+  }
+  out.push(`<path d="${thick.join("")}M0 0H900V900H0Z" stroke="var(--bink)" stroke-width="5" fill="none"/>`);
+  // cages
+  for (const c of P.clues) {
+    if (c.kind !== "cage") continue;
+    const set = new Set(c.cells), d = [], m = 9;
+    for (const i of c.cells) {
+      if (!vis[i]) continue;
+      const x = (i % 9) * S, y = (i / 9 | 0) * S, r = i / 9 | 0, col = i % 9;
+      if (r === 0 || !set.has(i - 9)) d.push(`M${x + m} ${y + m}H${x + S - m}`);
+      if (r === 8 || !set.has(i + 9)) d.push(`M${x + m} ${y + S - m}H${x + S - m}`);
+      if (col === 0 || !set.has(i - 1)) d.push(`M${x + m} ${y + m}V${y + S - m}`);
+      if (col === 8 || !set.has(i + 1)) d.push(`M${x + S - m} ${y + m}V${y + S - m}`);
+    }
+    if (d.length) out.push(`<path d="${d.join("")}" stroke="var(--bink)" stroke-width="3" stroke-dasharray="9 7" fill="none" opacity=".8"/>`);
+    const tl = Math.min(...c.cells);
+    if (vis[tl] && c.arg != null) out.push(`<rect x="${(tl % 9) * S + 4}" y="${(tl / 9 | 0) * S + 4}" width="${String(c.arg).length * 15 + 8}" height="26" fill="var(--cell)" opacity=".9"/><text x="${(tl % 9) * S + 8}" y="${(tl / 9 | 0) * S + 25}" font-size="22" font-weight="600" fill="var(--bink)">${c.arg}</text>`);
+  }
+  // single-cell markers
+  for (const c of P.clues) {
+    const i = c.cells[0];
+    if (!vis[i]) continue;
+    if (c.kind === "odd") out.push(`<circle cx="${cx(i)}" cy="${cy(i)}" r="38" fill="#a5abb3" opacity=".45"/>`);
+    if (c.kind === "even") out.push(`<rect x="${cx(i) - 36}" y="${cy(i) - 36}" width="72" height="72" fill="#a5abb3" opacity=".45"/>`);
+    if (c.kind === "minimum" || c.kind === "maximum") for (const j of c.cells.slice(1)) { const dx = (j % 9) - (i % 9), dy = (j / 9 | 0) - (i / 9 | 0), x = cx(i) + dx * 40, y = cy(i) + dy * 40, s = c.kind === "maximum" ? 1 : -1; out.push(`<path d="M${x - 9 * dy - 6 * dx * s} ${y - 9 * dx - 6 * dy * s}L${x + 6 * dx * s} ${y + 6 * dy * s}L${x + 9 * dy - 6 * dx * s} ${y + 9 * dx - 6 * dy * s}" stroke="var(--cand)" stroke-width="4" fill="none"/>`); }
+  }
+  // digits and candidates
+  for (let i = 0; i < 81; i++) {
+    const x = (i % 9) * S, y = (i / 9 | 0) * S;
+    if (st.val[i]) {
+      const giv = !st.mine[i];
+      out.push(`<text x="${x + 50}" y="${y + 70}" text-anchor="middle" font-size="60" font-weight="${giv ? 600 : 500}" fill="${giv ? "var(--bink)" : "var(--digit)"}">${st.val[i]}</text>`);
+    } else if (showCand && (st.vis[i] || st.cand[i] !== 511)) {
+      const was = prev ? prev.cand[i] : st.cand[i];
+      if (st.cand[i] === 511 && was === 511) continue;
+      for (let d = 1; d <= 9; d++) {
+        const px = x + 20 + ((d - 1) % 3) * 30, py = y + 28 + ((d - 1) / 3 | 0) * 28;
+        if (st.cand[i] & BIT(d)) out.push(`<text x="${px}" y="${py}" text-anchor="middle" font-size="22" fill="var(--cand)">${d}</text>`);
+        else if (was & BIT(d)) out.push(`<text x="${px}" y="${py}" text-anchor="middle" font-size="22" fill="var(--bad)" text-decoration="line-through">${d}</text><path d="M${px - 9} ${py - 7}l18 0" stroke="var(--bad)" stroke-width="2.5"/>`);
+      }
+    }
+  }
+  // edge clues on top
+  for (const c of P.clues) {
+    if (!PAIRK.has(c.kind) && c.kind !== "quadruple") continue;
+    if (c.glob) continue;
+    if (!c.cells.some(i => vis[i])) continue;
+    if (c.kind === "quadruple") { const a = c.corner, x = (a % 9 + 1) * S, y = ((a / 9 | 0) + 1) * S; out.push(`<circle cx="${x}" cy="${y}" r="26" fill="var(--cell)" stroke="var(--bink)" stroke-width="3"/><text x="${x}" y="${y + 7}" text-anchor="middle" font-size="${c.arg.length > 2 ? 15 : 20}" font-weight="600" fill="var(--bink)">${c.arg.join("")}</text>`); continue; }
+    const [a, b] = c.cells, x = (cx(a) + cx(b)) / 2, y = (cy(a) + cy(b)) / 2;
+    if (c.kind === "difference") out.push(`<circle cx="${x}" cy="${y}" r="13" fill="#fff" stroke="#16181d" stroke-width="3"/>` + (c.arg !== 1 ? `<text x="${x}" y="${y + 6}" text-anchor="middle" font-size="16" fill="#16181d">${c.arg}</text>` : ""));
+    if (c.kind === "ratio") out.push(`<circle cx="${x}" cy="${y}" r="13" fill="#16181d" stroke="#16181d" stroke-width="3"/>` + (c.arg !== 2 ? `<text x="${x}" y="${y + 6}" text-anchor="middle" font-size="16" fill="#fff">${c.arg}</text>` : ""));
+    if (c.kind === "twoCellSum") out.push(`<rect x="${x - 20}" y="${y - 15}" width="40" height="30" rx="6" fill="var(--cell)"/><text x="${x}" y="${y + 9}" text-anchor="middle" font-size="24" font-weight="600" fill="var(--bink)">${c.arg === 10 ? "X" : c.arg === 5 ? "V" : c.arg}</text>`);
+    if (c.kind === "greaterLess") { const dx = Math.sign(cx(b) - cx(a)), dy = Math.sign(cy(b) - cy(a)); out.push(`<path d="M${x + 8 * dx - 10 * dy} ${y + 8 * dy - 10 * dx}L${x - 8 * dx} ${y - 8 * dy}L${x + 8 * dx + 10 * dy} ${y + 8 * dy + 10 * dx}" stroke="var(--bink)" stroke-width="4" fill="none" stroke-linejoin="round"/>`); }
+  }
+  $("board").innerHTML = out.join("");
+}
+
+// ---------- UI ----------
+let P = null, R = null, cur = 0, timer = null;
+function show(k) {
+  if (!R) return;
+  cur = Math.max(0, Math.min(R.steps.length - 1, k));
+  draw(P, R.steps[cur], cur ? R.steps[cur - 1] : null);
+  $("slider").value = cur; $("pos").textContent = `${cur} / ${R.steps.length - 1}`;
+  for (const li of $("steps").children) li.classList.toggle("on", +li.dataset.k === cur);
+  const on = $("steps").children[cur];
+  if (on) { const box = $("steps"), top = on.offsetTop - box.offsetTop; if (top < box.scrollTop || top > box.scrollTop + box.clientHeight - 60) box.scrollTop = top - 80; }
+  try { window.claude?.hot?.snapshot?.(() => ({ code: $("code").value, step: cur })); } catch (e) {}
+}
+function renderSteps() {
+  $("steps").innerHTML = R.steps.map((s, k) => `<li data-k="${k}" data-n="${k}" class="${s.kind || ""}"><b>${esc(s.hint)}</b><span class="d">${esc(s.detail)}</span>${s.fogline ? `<span class="fogline">${esc(s.fogline)}</span>` : ""}</li>`).join("");
+}
+async function load(text, step) {
+  $("msg").textContent = ""; stop();
+  try {
+    const J = await decode(text);
+    P = build(J);
+    $("sum").textContent = "Solving…";
+    await new Promise(r => setTimeout(r, 20));
+    const t0 = performance.now();
+    R = solve(P);
+    const places = R.steps.filter(s => s.kind === "place").length;
+    $("title").textContent = R.result === "solved" ? "Solved" : R.result === "stuck" ? "Stuck partway" : "Hit a contradiction";
+    $("sum").textContent = `${R.steps.length - 1} steps · ${places} digits placed by logic · ${Math.round(performance.now() - t0)} ms`;
+    $("warn").textContent = P.warn.length ? `Not understood, so ignored: ${P.warn.join(", ")}. Steps may stop early.` : "";
+    $("rules").innerHTML = [P.boxes ? "Sudoku" : P.regions.length ? "Irregular regions" : "Latin square", ...P.rules].map(r => `<span>${esc(r)}</span>`).join("");
+    $("slider").max = R.steps.length - 1;
+    renderSteps(); show(step || 0);
+    try { localStorage.setItem("fogsolver.code", text); } catch (e) {}
+  } catch (e) { $("msg").textContent = e.message || String(e); }
+}
+function stop() { if (timer) { clearInterval(timer); timer = null; $("play").textContent = "▶ Play"; } }
+$("in").addEventListener("submit", e => { e.preventDefault(); load($("code").value); });
+$("sample").addEventListener("click", () => { $("code").value = SAMPLE; load(SAMPLE); });
+$("first").addEventListener("click", () => { stop(); show(0); });
+$("prev").addEventListener("click", () => { stop(); show(cur - 1); });
+$("next").addEventListener("click", () => { stop(); show(cur + 1); });
+$("slider").addEventListener("input", e => { stop(); show(+e.target.value); });
+$("play").addEventListener("click", () => {
+  if (!R) return;
+  if (timer) return stop();
+  if (cur >= R.steps.length - 1) show(0);
+  $("play").textContent = "⏸ Pause";
+  timer = setInterval(() => { if (cur >= R.steps.length - 1) return stop(); show(cur + 1); }, 700);
+});
+$("steps").addEventListener("click", e => { const li = e.target.closest("li"); if (!li) return; stop(); li.classList.toggle("show"); show(+li.dataset.k); });
+$("showcand").addEventListener("change", () => show(cur));
+$("hints").addEventListener("change", e => $("steps").classList.toggle("hide", e.target.checked));
+addEventListener("keydown", e => { if (e.target.matches("input[type=text],input:not([type]),textarea")) return; if (e.key === "ArrowRight") { stop(); show(cur + 1); e.preventDefault(); } if (e.key === "ArrowLeft") { stop(); show(cur - 1); e.preventDefault(); } });
+const BM = `javascript:(async()=>{try{let c;const m=location.pathname.match(/construct\\/(SCv\\d+_32_[0-9a-v]+)/);if(m)c=m[1];else{const id=location.pathname.split('/s/')[1].split(/[/?#]/)[0];c=(await(await fetch('/beapi/get-sudoku/'+id)).json()).sudoku}try{await navigator.clipboard.writeText(c)}catch(e){}window.open('https://edabot.github.io/fog-solver/#'+c.replace(/^(SCv\\d+)_32_/,'$1-32-'),'_blank')}catch(e){alert('Open a sudoku.coach puzzle first.')}})()`;
+$("bm").setAttribute("href", BM);
+$("bm").addEventListener("click", e => e.preventDefault());
+$("bmcopy").addEventListener("click", async () => { try { await navigator.clipboard.writeText(BM); $("bmcopy").textContent = "copied"; } catch (e) { $("bmcopy").textContent = "copy blocked"; } });
+draw({ clues: [], regionOf: new Int16Array(81), regions: [] }, { vis: new Uint8Array(81).fill(1), refs: [], focus: [], val: new Int8Array(81), mine: new Uint8Array(81), cand: new Int16Array(81).fill(511) }, null);
+const setSkin = k => { document.documentElement.dataset.skin = k; for (const b of document.querySelectorAll("#skin button")) b.setAttribute("aria-pressed", b.dataset.s === k); try { localStorage.setItem("fogsolver.skin", k); } catch (e) {} };
+let skin = "coach"; try { skin = localStorage.getItem("fogsolver.skin") || "coach"; } catch (e) {}
+if (!["coach", "light", "system"].includes(skin)) skin = "coach";
+setSkin(skin);
+$("skin").addEventListener("click", e => { const b = e.target.closest("button"); if (b) setSkin(b.dataset.s); });
+const fromHash = () => { const h = decodeURIComponent(location.hash.slice(1)); const m = h.match(/^(SCv\d+)[-_]32[-_]([0-9a-v]+)$/); return m ? `${m[1]}_32_${m[2]}` : null; };
+addEventListener("hashchange", () => { const c = fromHash(); if (c) { $("code").value = c; load(c); } });
+const boot = d => {
+  const hc = fromHash();
+  if (hc) { $("code").value = hc; load(hc); return; }
+  let code = d && d.code;
+  if (!code) try { code = localStorage.getItem("fogsolver.code"); } catch (e) {}
+  if (code) { $("code").value = code; load(code, d && d.step); }
+};
+window.claude?.hot?.ready ? window.claude.hot.ready(boot) : boot(window.claude?.hot?.data ?? {});
+}
+</script>
+</body>
+</html>
