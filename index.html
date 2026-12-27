@@ -18,6 +18,7 @@ h1{font:600 clamp(32px,5vw,44px)/1.05 var(--hd);margin:0}
 button,input,textarea{font:inherit;color:inherit}
 button{min-height:44px;padding:0 16px;border-radius:6px;border:1px solid var(--btnline);background:var(--btn);color:var(--btnink);cursor:pointer}
 button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button:disabled{opacity:.5;cursor:default}
 button.pri{background:var(--acc);border-color:var(--acc);color:var(--accink);font-weight:600}
 #board text{font-family:var(--dig)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -44,6 +45,7 @@ details a{color:var(--acc);font-weight:600}
     <input id="code" autocomplete="off" spellcheck="false" placeholder="https://sudoku.coach/en/construct/SCv7_32_…  or  SCv7_32_…" aria-label="Puzzle link or code">
     <button class="pri" type="submit">Solve</button>
     <button type="button" id="sample">Sample</button>
+    <button type="button" id="share" disabled>Copy link</button>
   </form>
   <p id="msg"></p>
   <details>
@@ -108,6 +110,7 @@ main{max-width:1240px;margin:0 auto;padding:0 16px 40px;display:grid;grid-templa
 
 <script>
 {
+const HOME = "https://edabot.github.io/fog-solver/";
 const SAMPLE = "SCv7_32_f3d8r4ubdq1j0425vtitdcs8o7r01mtabv86b5850n3rah40339il3fouud3sq4ts245q8gtpsuj6lqs81dl6fsp1s2kb3l0pmdmk7tqepobcd5d3eg7hfk0l6gm0eo4evn3q1c79o1s587ka7uh55bajbspfo180g58ici5p58gl904552u4us4nqqeak9pckunj6d6vkuc6eejtbnvvu0joib21nbk5tiv7m1qrfquec1iuos5i7lvnuda2lpmcp57ptnihph4a3fv72vo4874egfm4a6ouo6t6hdi5aqok6meiuths2m3f2ecm272nt7bsjii109ck268i9o26jr692vbu60v9qb3i4h1cmdm1car77bqlbrf53cu96v6p1rsgovp7i22b9luaeouje1c8eb664kpjio7hjbsl6sjd1s3malar8j5vfnoarhnvnrqso41qlt36lrs9h62ool7m6merm1neuu5cglkj4kkgctopnc4v7uqs1j86";
 const $ = id => document.getElementById(id);
 const NM = i => `r${(i / 9 | 0) + 1}c${i % 9 + 1}`;
@@ -656,7 +659,7 @@ function draw(P, st, prev) {
 }
 
 // ---------- UI ----------
-let P = null, R = null, cur = 0, timer = null;
+let P = null, R = null, cur = 0, timer = null, loaded = null;
 function show(k) {
   if (!R) return;
   cur = Math.max(0, Math.min(R.steps.length - 1, k));
@@ -686,11 +689,18 @@ async function load(text, step) {
     $("rules").innerHTML = [P.boxes ? "Sudoku" : P.regions.length ? "Irregular regions" : "Latin square", ...P.rules].map(r => `<span>${esc(r)}</span>`).join("");
     $("slider").max = R.steps.length - 1;
     renderSteps(); show(step || 0);
+    loaded = (text.match(/SCv\d+_32_[0-9a-v]+/) || [])[0] || null; $("share").disabled = !loaded;
     try { localStorage.setItem("fogsolver.code", text); } catch (e) {}
   } catch (e) { $("msg").textContent = e.message || String(e); }
 }
 function stop() { if (timer) { clearInterval(timer); timer = null; $("play").textContent = "▶ Play"; } }
 $("in").addEventListener("submit", e => { e.preventDefault(); load($("code").value); });
+$("share").addEventListener("click", async () => {
+  if (!loaded) return;
+  const url = HOME + "#" + loaded.replace(/^(SCv\d+)_32_/, "$1-32-");
+  try { await navigator.clipboard.writeText(url); $("share").textContent = "Copied"; setTimeout(() => $("share").textContent = "Copy link", 1600); }
+  catch (e) { $("msg").textContent = ""; const a = document.createElement("a"); a.href = url; a.textContent = "Link to this puzzle"; $("msg").append("Copying was blocked. Right-click to copy: ", a); }
+});
 $("sample").addEventListener("click", () => { $("code").value = SAMPLE; load(SAMPLE); });
 $("first").addEventListener("click", () => { stop(); show(0); });
 $("prev").addEventListener("click", () => { stop(); show(cur - 1); });
@@ -707,7 +717,7 @@ $("steps").addEventListener("click", e => { const li = e.target.closest("li"); i
 $("showcand").addEventListener("change", () => show(cur));
 $("hints").addEventListener("change", e => $("steps").classList.toggle("hide", e.target.checked));
 addEventListener("keydown", e => { if (e.target.matches("input[type=text],input:not([type]),textarea")) return; if (e.key === "ArrowRight") { stop(); show(cur + 1); e.preventDefault(); } if (e.key === "ArrowLeft") { stop(); show(cur - 1); e.preventDefault(); } });
-const BM = `javascript:(async()=>{try{let c;const m=location.pathname.match(/construct\\/(SCv\\d+_32_[0-9a-v]+)/);if(m)c=m[1];else{const id=location.pathname.split('/s/')[1].split(/[/?#]/)[0];c=(await(await fetch('/beapi/get-sudoku/'+id)).json()).sudoku}try{await navigator.clipboard.writeText(c)}catch(e){}window.open('https://edabot.github.io/fog-solver/#'+c.replace(/^(SCv\\d+)_32_/,'$1-32-'),'_blank')}catch(e){alert('Open a sudoku.coach puzzle first.')}})()`;
+const BM = `javascript:(async()=>{try{let c;const m=location.pathname.match(/construct\\/(SCv\\d+_32_[0-9a-v]+)/);if(m)c=m[1];else{const id=location.pathname.split('/s/')[1].split(/[/?#]/)[0];c=(await(await fetch('/beapi/get-sudoku/'+id)).json()).sudoku}try{await navigator.clipboard.writeText(c)}catch(e){}window.open('${HOME}#'+c.replace(/^(SCv\\d+)_32_/,'$1-32-'),'_blank')}catch(e){alert('Open a sudoku.coach puzzle first.')}})()`;
 $("bm").setAttribute("href", BM);
 $("bm").addEventListener("click", e => e.preventDefault());
 $("bmcopy").addEventListener("click", async () => { try { await navigator.clipboard.writeText(BM); $("bmcopy").textContent = "copied"; } catch (e) { $("bmcopy").textContent = "copy blocked"; } });
