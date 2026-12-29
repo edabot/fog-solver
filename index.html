@@ -873,6 +873,7 @@ const cap = s => s[0].toUpperCase() + s.slice(1);
 function* combos(a, k, s = 0, pre = []) { if (pre.length === k) { yield pre; return; } for (let i = s; i < a.length; i++) yield* combos(a, k, i + 1, [...pre, a[i]]); }
 
 // ---------- drawing ----------
+const PAIRC = ["#f29b9b", "#f5c27e", "#ecd85e", "#a8dc8c", "#7fd3c1", "#8fbff0", "#b0a3ef", "#e59bdb", "#bdbdbd"];
 const TINT = ["#ffd6d6", "#ffe7c2", "#fff6b3", "#dff5c8", "#c9f0e8", "#cfe6ff", "#ddd5ff", "#f6d5f2", "#e2e2e2"];
 const S = 100, cx = i => (i % 9) * S + S / 2, cy = i => (i / 9 | 0) * S + S / 2;
 const LINESTYLE = { whisper: ["#64c46e", 14], entropicLine: ["#f0a868", 14], modularLine: ["#7fb3e0", 14], renban: ["#c58ce0", 14], betweenLine: ["#79a8d8", 6], lockoutLine: ["#d88a8a", 6], palindromeLine: ["#a5abb3", 14], consecutiveLine: ["#e7a0c8", 14], regionSumLine: ["#7cc8dc", 10], thermometer: ["#b9bec5", 22], arrow: ["#8b9099", 5], pillArrow: ["#8b9099", 5] };
@@ -886,6 +887,22 @@ function draw(P, st, prev) {
     if (st.focus.includes(i)) f = "var(--hit)";
     out.push(`<rect x="${(i % 9) * S}" y="${(i / 9 | 0) * S}" width="${S}" height="${S}" fill="${f}"/>`);
   }
+  // palindrome partners: each group of mirrored cells gets its own two-tone split until its colour or digit is known
+  if (!P._mir) {
+    const par = [...Array(81).keys()], f = x => par[x] === x ? x : (par[x] = f(par[x]));
+    for (const c of P.clues) if (c.kind === "palindromeLine") { const n = c.cells.length; for (let t = 0; t < n / 2; t++) if (c.cells[t] !== c.cells[n - 1 - t]) par[f(c.cells[t])] = f(c.cells[n - 1 - t]); }
+    const g = new Map(); for (let i = 0; i < 81; i++) { const r = f(i); if (!g.has(r)) g.set(r, []); g.get(r).push(i); }
+    P._mir = [...g.values()].filter(m => m.length > 1);
+  }
+  P._mir.forEach((mem, k) => {
+    const a = k % 9, b = (a + 1 + ((k / 9 | 0) % 8)) % 9;            // 36 distinct colour pairs, then repeats
+    for (const i of mem) {
+      if (!vis[i] || st.val[i] || (st.ccand && PC[st.ccand[i]] === 1) || st.focus.includes(i) || st.refs.includes(i)) continue;
+      if (!mem.every(j => vis[j])) continue;                        // partners are only known once the whole palindrome shows
+      const x = (i % 9) * S, y = (i / 9 | 0) * S;
+      out.push(`<path d="M${x} ${y}h${S}L${x} ${y + S}Z" fill="${PAIRC[a]}" opacity=".6"/><path d="M${x + S} ${y}v${S}H${x}Z" fill="${PAIRC[b]}" opacity=".6"/>`);
+    }
+  });
   if (st.ccand) for (let i = 0; i < 81; i++) if (PC[st.ccand[i]] === 1) {   // known colours: tint and letter
     const k = ONE(st.ccand[i]), x = (i % 9) * S, y = (i / 9 | 0) * S;
     if (!st.focus.includes(i) && !st.refs.includes(i)) out.push(`<rect x="${x}" y="${y}" width="${S}" height="${S}" fill="${TINT[k - 1]}" opacity=".55"/>`);
