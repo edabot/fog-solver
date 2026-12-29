@@ -480,7 +480,26 @@ function solve(P, opt = {}) {
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const R = r + a, C = c + b; if (R >= 0 && R < 9 && C >= 0 && C < 9 && !vis[R * 9 + C]) { vis[R * 9 + C] = 1; nw.push(R * 9 + C); } }
     return nw;
   }
+  const eqExtra = [];                 // equalities found by colour matching
+  let ccand = null, allow = null, cknown = null;
+  function cgroups() { return groups(); }
+  function cprop() {                 // mirrors share colour candidates; a known colour leaves its row, column and box
+    for (let it = 0; it < 50; it++) {
+      let ch = false;
+      const { g } = cgroups();
+      for (const mem of g.values()) if (mem.length > 1) { const m = mem.reduce((a, i) => a & ccand[i], 511); for (const i of mem) if (ccand[i] !== m) { ccand[i] = m; ch = true; } }
+      for (let i = 0; i < 81; i++) if (cknown[i]) for (const q of P.peers[i]) if (ccand[q] & ccand[i] && q !== i) { ccand[q] &= ~ccand[i]; ch = true; }
+      if (!ch) return;
+    }
+  }
+  function cplace(i, b) {
+    const { f, g } = cgroups(), mates = (g.get(f(i)) || [i]).filter(j => j !== i);
+    for (const j of [i, ...mates]) { ccand[j] = b; cknown[j] = 1; }
+    cprop();
+    return mates;
+  }
   function snap(s) {
+    s.ccand = ccand ? ccand.slice() : null; s.allow = allow ? allow.slice() : null;
     s.cand = cand.slice(); s.val = val.slice(); s.vis = vis.slice(); s.mine = mine.slice();
     steps.push(s);
   }
@@ -492,6 +511,14 @@ function solve(P, opt = {}) {
   givenSweep(); newlyShown();
   const startVis = vis.reduce((a, b) => a + b, 0);
   snap({ hint: "Start", detail: fog ? `${startVis} cell${startVis === 1 ? "" : "s"} uncovered at the start.` : "No fog in this puzzle.", focus: [], refs: [], elim: [] });
+  if (!opt.sub && !fog && !val.some(Boolean) && P.clues.some(c => c.kind === "palindromeLine")) {
+    const unit = P.units.find((u, k) => k >= 18 && u.length === 9) || P.units[0];
+    ccand = new Int16Array(81).fill(511); allow = new Int16Array(10).fill(511); allow[0] = 0;
+    cknown = new Uint8Array(81);
+    unit.forEach((i, k) => { ccand[i] = BIT(k + 1); });
+    unit.forEach(i => cplace(i, ccand[i]));
+    snap({ hint: "Colour the digits", detail: `No digit is given, and apart from the clues that use values (like thermometers) the digits are interchangeable. So solve with colours first: give ${P.uname[P.units.indexOf(unit)]} the colours A–I (${unit.map((i, k) => `${NM(i)}=${"ABCDEFGHI"[k]}`).join(", ")}). Mirrored palindrome cells share a colour, and each colour is one digit.`, focus: unit, refs: [], elim: [] });
+  }
 
   const empty = () => { for (let i = 0; i < 81; i++) if (!cand[i]) return i; return -1; };
   function doPlace(i, d, hint, detail, refs) {
@@ -509,9 +536,11 @@ function solve(P, opt = {}) {
     for (const [i, m] of el) cand[i] &= ~m;
     snap({ hint, detail, fogline: "", focus: el.map(e => e[0]), refs: refs || [], elim: el });
   }
+  const CL = m => "ABCDEFGHI"[ONE(m) - 1];
+  const colList = m => DIGS(m).map(k => "ABCDEFGHI"[k - 1]).join(", ");
+  const colText = el => el.map(([i, m]) => `${NM(i)} not ${colList(m)}`).join("; ");
   const elimText = el => el.map(([i, m]) => `${NM(i)} ≠ ${DIGS(m).join(",")}`).join("; ");
 
-  const eqExtra = [];                 // equalities found by colour matching: [cellA, cellB, reason]
   function groups() {
     const par = [...Array(81).keys()], f = x => par[x] === x ? x : (par[x] = f(par[x]));
     for (const c of visibleClues()) if (c.kind === "palindromeLine" && !c.part) { const n = c.cells.length; for (let t = 0; t < n / 2; t++) par[f(c.cells[t])] = f(c.cells[n - 1 - t]); }
@@ -536,6 +565,68 @@ function solve(P, opt = {}) {
           if (ps.length === 1) { doPlace(ps[0], d, `${NM(ps[0])} = ${d}`, `Hidden single: the only place for ${d} in ${P.uname[u]}.`, U); return true; }
         }
       }
+    },
+    // ---- colouring, step by step: colours A–I stand for digits not yet known ----
+    function colourSingle() {
+      if (!ccand) return;
+      for (let i = 0; i < 81; i++) if (PC[ccand[i]] === 1 && !cknown[i]) {
+        const mates = cplace(i, ccand[i]);
+        snap({ hint: `${NM(i)} is colour ${CL(ccand[i])}`, detail: `It's the only colour left for this cell` + (mates.length ? `, and its palindrome mirror${mates.length > 1 ? "s" : ""} ${mates.map(NM).join(", ")} ${mates.length > 1 ? "are" : "is"} the same colour.` : "."), fogline: "", focus: [i, ...mates], refs: [], elim: [] });
+        return true;
+      }
+    },
+    function colourHidden() {
+      if (!ccand) return;
+      for (let u = 0; u < P.units.length; u++) {
+        const U = P.units[u];
+        for (let k = 1; k <= 9; k++) {
+          const b = BIT(k), ps = U.filter(i => ccand[i] & b);
+          if (ps.length === 1 && !cknown[ps[0]]) { const i = ps[0]; const mates = cplace(i, b); snap({ hint: `${NM(i)} is colour ${CL(b)}`, detail: `It's the only cell in ${P.uname[u]} that can be colour ${CL(b)}` + (mates.length ? `; its mirror${mates.length > 1 ? "s" : ""} ${mates.map(NM).join(", ")} ${mates.length > 1 ? "are" : "is"} ${CL(b)} too.` : "."), fogline: "", focus: [i, ...mates], refs: U, elim: [] }); return true; }
+        }
+      }
+    },
+    function colourLocked() {
+      if (!ccand) return;
+      for (const [a, b, inter] of P.pairs) {
+        const A = P.units[a];
+        for (let k = 1; k <= 9; k++) {
+          const bk = BIT(k), ps = A.filter(i => ccand[i] & bk);
+          if (ps.length < 2 || ps.some(i => ccand[i] === bk) || !ps.every(i => inter.has(i))) continue;
+          const el = P.units[b].filter(i => !inter.has(i) && ccand[i] & bk).map(i => [i, bk]);
+          if (el.length) { for (const [i] of el) ccand[i] &= ~bk; cprop(); snap({ hint: `Colour ${CL(bk)} in ${P.uname[a]} is locked to ${P.uname[b]}`, detail: `Every place for colour ${CL(bk)} in ${P.uname[a]} is also in ${P.uname[b]}, so the rest of ${P.uname[b]} isn't ${CL(bk)}: ${colText(el)}.`, fogline: "", focus: el.map(e => e[0]), refs: ps, elim: [] }); return true; }
+        }
+      }
+    },
+    function colourDigits() {         // what digits each colour can be, from the cells known to have it
+      if (!ccand) return;
+      for (let k = 1; k <= 9; k++) {
+        const b = BIT(k), mem = []; for (let i = 0; i < 81; i++) if (ccand[i] === b) mem.push(i);
+        if (!mem.length) continue;
+        const m = mem.reduce((a, i) => a & cand[i], 511);
+        if (allow[k] & ~m) {
+          const tight = mem.filter(i => (cand[i] & allow[k]) !== allow[k]).slice(0, 3);
+          allow[k] &= m;
+          snap({ hint: `Colour ${CL(b)} is ${DIGS(allow[k]).join(", ")}`, detail: `Colour ${CL(b)} sits in ${tight.map(i => `${NM(i)} (${DIGS(cand[i]).join("")})`).join(", ")}, so it can only be ${DIGS(allow[k]).join(", ")}.`, fogline: "", focus: mem, refs: [], elim: [] });
+          return true;
+        }
+      }
+      for (let k = 1; k <= 9; k++) if (PC[allow[k]] === 1) {                       // a colour whose digit is known takes that digit from the others
+        const el = []; for (let h = 1; h <= 9; h++) if (h !== k && allow[h] & allow[k]) el.push(h);
+        if (el.length) { for (const h of el) allow[h] &= ~allow[k]; snap({ hint: `Colour ${CL(BIT(k))} = ${ONE(allow[k])}`, detail: `So no other colour can be ${ONE(allow[k])} (${el.map(h => CL(BIT(h))).join(", ")} now ${el.map(h => DIGS(allow[h]).join("")).join(", ")}).`, fogline: "", focus: [], refs: [], elim: [] }); return true; }
+      }
+      for (let d = 1; d <= 9; d++) {                                               // a digit only one colour can be
+        const ks = []; for (let k = 1; k <= 9; k++) if (allow[k] & BIT(d)) ks.push(k);
+        if (ks.length === 1 && allow[ks[0]] !== BIT(d)) { allow[ks[0]] = BIT(d); snap({ hint: `Colour ${CL(BIT(ks[0]))} = ${d}`, detail: `No other colour can be ${d}.`, fogline: "", focus: [], refs: [], elim: [] }); return true; }
+      }
+    },
+    function colourLink() {           // colours and digits limit each other cell by cell
+      if (!ccand) return;
+      const cel = [];
+      for (let i = 0; i < 81; i++) { let e = 0; for (const k of DIGS(ccand[i])) if (!(allow[k] & cand[i])) e |= BIT(k); if (e && e !== ccand[i]) cel.push([i, e]); }
+      if (cel.length) { const ex = cel[0], i = ex[0]; for (const [q, e] of cel) ccand[q] &= ~e; cprop(); snap({ hint: "Colours ruled out by digits", detail: `A cell can't have a colour whose digits it can't hold. For example ${NM(i)} can only be ${DIGS(cand[i]).join(",")}, but ${colList(ex[1])} ${PC[ex[1]] > 1 ? "are" : "is"} ${DIGS(ex[1]).map(k => DIGS(allow[k]).join("")).join(" / ")}: ${colText(cel)}.`, fogline: "", focus: cel.map(e => e[0]), refs: [], elim: [] }); return true; }
+      const el = [];
+      for (let i = 0; i < 81; i++) { if (val[i]) continue; let m = 0; for (const k of DIGS(ccand[i])) m |= allow[k]; const e = cand[i] & ~m; if (e) el.push([i, e]); }
+      if (el.length) { const i = el[0][0]; elimStep(el, "Digits ruled out by colours", `A cell can only hold digits its possible colours allow. For example ${NM(i)} can only be colour ${colList(ccand[i])}, which ${PC[ccand[i]] > 1 ? "are" : "is"} ${DIGS(ccand[i]).map(k => DIGS(allow[k]).join("")).join(" / ")}: ${elimText(el)}.`, []); return true; }
     },
     function equalCells() {
       const { g } = groups();
@@ -648,27 +739,18 @@ function solve(P, opt = {}) {
         }
       }
     },
-    function colouring() {
-      if (opt.sub || val.some(Boolean)) return false;
-      const SYM = c => (c.kind === "palindromeLine" && !c.part) || (c.kind === "cage" && c.arg == null) || (c.kind === "cagePart" && c.arg == null);
-      const vc = visibleClues(), sym = vc.filter(SYM), rest = vc.filter(c => !SYM(c));
-      if (!sym.length) return false;
-      // colour groups: cells forced equal by the palindromes
-      const par = [...Array(81).keys()], f = x => par[x] === x ? x : (par[x] = f(par[x]));
-      for (const c of sym) if (c.kind === "palindromeLine") { const n = c.cells.length; for (let t = 0; t < n / 2; t++) par[f(c.cells[t])] = f(c.cells[n - 1 - t]); }
-      const gid = new Int16Array(81), roots = []; for (let i = 0; i < 81; i++) { const r = f(i); let k = roots.indexOf(r); if (k < 0) { k = roots.length; roots.push(r); } gid[i] = k; }
+    function colouring() {               // case split over the colourings still possible, with a reason for each one ruled out
+      if (!ccand || cknown.every(Boolean)) return false;
+      const vc = visibleClues(), rest = vc.filter(c => !(c.kind === "palindromeLine" && !c.part));
+      const { f, g } = groups(), roots = [...g.keys()], gi = new Int16Array(81); roots.forEach((r, k) => { for (const i of g.get(r)) gi[i] = k; });
       const G = roots.length, nb = [...Array(G)].map(() => new Set());
-      for (let i = 0; i < 81; i++) for (const q of P.peers[i]) if (gid[q] !== gid[i]) nb[gid[i]].add(gid[q]);
-      for (const c of sym) if (c.kind !== "palindromeLine") for (const x of c.cells) for (const y of c.cells) if (gid[x] !== gid[y]) nb[gid[x]].add(gid[y]);
-      for (let i = 0; i < 81; i++) for (const q of P.peers[i]) if (gid[q] === gid[i]) return false;   // a palindrome pair that sees itself: nothing to do
-      const unit = P.units.find((u, k) => k >= 18 && u.length === 9) || P.units[0];
-      const dom = new Int16Array(G).fill(511), lab = new Int8Array(G);
-      unit.forEach((i, k) => dom[gid[i]] &= BIT(k + 1));
-      const cols = []; let nodes = 0;
+      for (let i = 0; i < 81; i++) for (const q of P.peers[i]) if (gi[q] !== gi[i]) nb[gi[i]].add(gi[q]);
+      const dom = new Int16Array(G); roots.forEach((r, k) => dom[k] = g.get(r).reduce((a, i) => a & ccand[i], 511));
+      const lab = new Int8Array(G), cols = []; let nodes = 0;
       const dfs = () => {
-        if (cols.length > 300 || ++nodes > 3e6) return;
+        if (cols.length > 60 || ++nodes > 3e6) return;
         let best = -1, bc = 99;
-        for (let g = 0; g < G; g++) if (!lab[g]) { const c2 = PC[dom[g]]; if (!c2) return; if (c2 < bc) { bc = c2; best = g; } }
+        for (let q = 0; q < G; q++) if (!lab[q]) { const c2 = PC[dom[q]]; if (!c2) return; if (c2 < bc) { bc = c2; best = q; } }
         if (best < 0) { cols.push(lab.slice()); return; }
         for (const x of DIGS(dom[best])) {
           const ch = []; let ok = true;
@@ -678,21 +760,27 @@ function solve(P, opt = {}) {
         }
       };
       dfs();
-      if (!cols.length || cols.length > 300 || nodes > 3e6) return false;
-      const keep = new Int16Array(81); let fits = 0, onePerm = null;
-      for (const col of cols) {
-        const L = i => col[gid[i]];
-        const allow = [0]; for (let k = 1; k <= 9; k++) { let m = 511; for (let i = 0; i < 81; i++) if (L(i) === k) m &= cand[i]; allow.push(m); }
-        const pi = new Array(10).fill(0), used = new Set(); let cnt = 0;
-        const okAll = () => rest.every(c => { const w = c.cells.map(i => pi[L(i)]); return w.every((_, t) => !bad(c, w, t)); });
-        const rec = k => { if (cnt > 50) return; if (k > 9) { if (okAll()) { cnt++; fits++; onePerm = { col, pi: pi.slice() }; for (let i = 0; i < 81; i++) keep[i] |= BIT(pi[L(i)]); } return; } for (const d of DIGS(allow[k])) { if (used.has(d)) continue; used.add(d); pi[k] = d; rec(k + 1); used.delete(d); } pi[k] = 0; };
-        rec(1);
-      }
-      const el = []; for (let i = 0; i < 81; i++) { const e = cand[i] & ~keep[i]; if (e && !val[i]) el.push([i, e]); }
-      if (!el.length) return false;
-      const A = "ABCDEFGHI", un = P.uname[P.units.indexOf(unit)];
-      const tail = fits === 1 ? ` Only one of them, with one way of matching colours to digits, fits the other clues: ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(k => `${A[k - 1]}=${onePerm.pi[k]}`).join(", ")}.` : ` Matching colours to digits against the other clues leaves ${fits} possibilities, which rules out these candidates.`;
-      elimStep(el, "Colouring", `No digit is fixed yet, so treat digits as colours. Give ${un} the colours A–I (${unit.map((i, k) => `${NM(i)}=${A[k]}`).join(", ")}). With cells on each palindrome mirrored, the sudoku rules allow ${cols.length} colouring${cols.length === 1 ? "" : "s"} of the whole grid.` + tail, unit);
+      if (cols.length < 2 || cols.length > 60 || nodes > 3e6) return false;
+      const A = "ABCDEFGHI";
+      const fits = (col, only) => {           // is there a way to give colours digits that fits the clues (or just one clue)?
+        const L = i => col[gi[i]], allowK = [0];
+        for (let k = 1; k <= 9; k++) { let m = allow[k]; for (let i = 0; i < 81; i++) if (L(i) === k) m &= cand[i]; allowK.push(m); }
+        const cl = only ? [only] : rest, pi = new Array(10).fill(0), used = new Set(); let found = false, nodes2 = 0;
+        const rec = k => { if (found || ++nodes2 > 2e5) return; if (k > 9) { if (cl.every(c => { const w = c.cells.map(i => pi[L(i)]); return w.every((_, t) => !bad(c, w, t)); })) found = true; return; } for (const d of DIGS(allowK[k])) { if (used.has(d)) continue; used.add(d); pi[k] = d; rec(k + 1); used.delete(d); } pi[k] = 0; };
+        rec(1); return found;
+      };
+      const good = [], lines = [];
+      cols.forEach((col, n) => {
+        if (fits(col)) { good.push(col); return; }
+        const culprit = rest.find(c => !fits(col, c));
+        const name = culprit ? `${LABEL[culprit.kind](culprit).toLowerCase()} ${NM(culprit.cells[0])}–${NM(culprit.cells[culprit.cells.length - 1])}` : null;
+        const where = culprit ? ` (its cells would be colours ${culprit.cells.map(i => A[col[gi[i]] - 1]).join(", ")})` : "";
+        lines.push(`colouring ${n + 1} fails: ` + (culprit ? `no digits fit the ${name}${where}` : "no way of giving the colours digits fits all the clues together"));
+      });
+      if (!good.length || good.length === cols.length) return false;
+      const fix = []; for (let i = 0; i < 81; i++) if (!cknown[i]) { let m = 0; for (const col of good) m |= BIT(col[gi[i]]); if (m !== ccand[i]) fix.push([i, ccand[i] & ~m]); ccand[i] = m; if (PC[m] === 1) cknown[i] = 1; }
+      cprop();
+      snap({ hint: `Try the ${cols.length} remaining colourings`, detail: `The colour rules alone allow ${cols.length} colourings of the grid. Checking each against the clues that use digit values: ${lines.join("; ")}.` + (good.length === 1 ? " Only one colouring is left, now shown on the board." : ` ${good.length} colourings are left.`), fogline: "", focus: fix.map(e => e[0]), refs: [], elim: [] });
       return true;
     },
     function forcing() {
@@ -785,6 +873,7 @@ const cap = s => s[0].toUpperCase() + s.slice(1);
 function* combos(a, k, s = 0, pre = []) { if (pre.length === k) { yield pre; return; } for (let i = s; i < a.length; i++) yield* combos(a, k, i + 1, [...pre, a[i]]); }
 
 // ---------- drawing ----------
+const TINT = ["#ffd6d6", "#ffe7c2", "#fff6b3", "#dff5c8", "#c9f0e8", "#cfe6ff", "#ddd5ff", "#f6d5f2", "#e2e2e2"];
 const S = 100, cx = i => (i % 9) * S + S / 2, cy = i => (i / 9 | 0) * S + S / 2;
 const LINESTYLE = { whisper: ["#64c46e", 14], entropicLine: ["#f0a868", 14], modularLine: ["#7fb3e0", 14], renban: ["#c58ce0", 14], betweenLine: ["#79a8d8", 6], lockoutLine: ["#d88a8a", 6], palindromeLine: ["#a5abb3", 14], consecutiveLine: ["#e7a0c8", 14], regionSumLine: ["#7cc8dc", 10], thermometer: ["#b9bec5", 22], arrow: ["#8b9099", 5], pillArrow: ["#8b9099", 5] };
 function draw(P, st, prev) {
@@ -796,6 +885,11 @@ function draw(P, st, prev) {
     if (st.refs.includes(i)) f = "var(--ref)";
     if (st.focus.includes(i)) f = "var(--hit)";
     out.push(`<rect x="${(i % 9) * S}" y="${(i / 9 | 0) * S}" width="${S}" height="${S}" fill="${f}"/>`);
+  }
+  if (st.ccand) for (let i = 0; i < 81; i++) if (PC[st.ccand[i]] === 1) {   // known colours: tint and letter
+    const k = ONE(st.ccand[i]), x = (i % 9) * S, y = (i / 9 | 0) * S;
+    if (!st.focus.includes(i) && !st.refs.includes(i)) out.push(`<rect x="${x}" y="${y}" width="${S}" height="${S}" fill="${TINT[k - 1]}" opacity=".55"/>`);
+    out.push(`<text x="${x + 86}" y="${y + 92}" text-anchor="end" font-size="22" font-weight="700" fill="var(--bink)" opacity=".75">${"ABCDEFGHI"[k - 1]}</text>`);
   }
   // lines (only segments with both ends uncovered)
   for (const c of P.clues) {
