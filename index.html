@@ -142,13 +142,16 @@ async function decode(text) {
 
 // ---------- model ----------
 const RULE = {
-  cage: c => c.arg != null ? `digits sum to ${c.arg} and don't repeat` : "digits don't repeat",
-  cagePart: c => c.arg != null ? `partly hidden, but its digits don't repeat and must make ${c.arg} with what remains` : "partly hidden, but its digits don't repeat",
+  cage: c => c.region ? "digits in this region don't repeat" : c.arg != null ? `digits sum to ${c.arg} and don't repeat` : "digits don't repeat",
+  cagePart: c => c.region ? "digits in this region don't repeat" : c.arg != null ? `partly hidden, but its digits don't repeat and must make ${c.arg} with what remains` : "partly hidden, but its digits don't repeat",
   whisper: () => "neighbours differ by at least 5",
   entropicLine: () => "every 3 in a row has one low (1–3), one middle (4–6) and one high (7–9) digit",
   modularLine: () => "every 3 in a row has different remainders mod 3",
   thermometer: () => "digits increase from the bulb",
   arrow: () => "the circle equals the sum along the arrow",
+  pillArrow: () => "the two-digit number in the pill (read left to right or top to bottom) equals the sum along the arrow",
+  sandwich: c => `the digits between the 1 and the 9 in this ${c.line} add up to ${c.arg}`,
+  littleKiller: c => `the digits on this diagonal add up to ${c.arg} (digits may repeat)`,
   renban: () => "a set of consecutive digits in any order",
   betweenLine: () => "digits lie strictly between the two end circles",
   lockoutLine: () => "ends differ by at least 4 and the digits between are outside that range",
@@ -166,8 +169,8 @@ const RULE = {
   nonconsec: () => "orthogonal neighbours aren't consecutive",
 };
 const LABEL = {
-  cage: c => c.arg != null ? `Cage ${c.arg}` : "Cage", cagePart: c => c.arg != null ? `Cage ${c.arg}` : "Cage", whisper: () => "German whisper", entropicLine: () => "Entropic line",
-  modularLine: () => "Modular line", thermometer: () => "Thermometer", arrow: () => "Arrow", renban: () => "Renban",
+  cage: c => c.region ? "Different digits" : c.arg != null ? `Cage ${c.arg}` : "Cage", cagePart: c => c.arg != null ? `Cage ${c.arg}` : "Cage", whisper: () => "German whisper", entropicLine: () => "Entropic line",
+  modularLine: () => "Modular line", thermometer: () => "Thermometer", arrow: () => "Arrow", pillArrow: () => "Pill arrow", sandwich: c => `Sandwich ${c.arg}`, littleKiller: c => `Little killer ${c.arg}`, renban: () => "Renban",
   betweenLine: () => "Between line", lockoutLine: () => "Lockout line", palindromeLine: () => "Palindrome", consecutiveLine: () => "Consecutive line", regionSumLine: () => "Region-sum line",
   difference: c => c.arg === 1 ? "White dot" : `Difference ${c.arg}`, ratio: c => c.arg === 2 ? "Black dot" : `Ratio ${c.arg}`,
   twoCellSum: c => c.arg === 10 ? "X" : c.arg === 5 ? "V" : `Sum ${c.arg}`, greaterLess: () => "Inequality", quadruple: () => "Quadruple",
@@ -194,7 +197,8 @@ function build(J) {
   if (!("regions" in J)) for (let b = 0; b < 9; b++) regions.push([...Array(9)].map((_, k) => ((b / 3 | 0) * 3 + (k / 3 | 0)) * 9 + (b % 3) * 3 + k % 3));
   else if (Array.isArray(J.regions)) for (const g of J.regions) if (Array.isArray(g) && g.length) regions.push(g.map(Number));
   const gcs = J.givenConstraints || [];
-  for (const g of gcs) if (g.type === "region") for (const s of g.segments) regions.push(s.cells.slice());
+  const extraDistinct = [];
+  for (const g of gcs) if (g.type === "region") for (const s of g.segments) (s.cells.length === 9 ? regions : extraDistinct).push(s.cells.slice());
   const boxes = !("regions" in J);
   regions.forEach((g, k) => { g.forEach(i => regionOf[i] = k); if (g.length === 9) { units.push(g); uname.push(boxes ? `box ${k + 1}` : `region ${k + 1}`); } });
   const peerOff = [], clues = [], rules = [];
@@ -218,14 +222,25 @@ function build(J) {
       if (t === "ratio") c.arg = p.ratio != null ? +p.ratio : 2;
       if (t === "twoCellSum") c.arg = +p.sum;
       if (t === "quadruple") { const a = cells[0]; c.cells = [a, a + 1, a + 9, a + 10]; c.arg = String(p.digits || "").split("").map(Number).filter(Boolean); c.corner = a; }
+      if (t === "pillArrow") { const pill = cells.slice(0, 2).sort((a, b) => a - b); c.cells = [...pill, ...cells.slice(2)]; }
+      if (t === "sandwich") { const side = p.side, k = +p.index; if (!(k >= 0 && k < 9)) continue; c.cells = side === "top" || side === "bottom" ? [...Array(9)].map((_, r) => r * 9 + k) : [...Array(9)].map((_, q) => k * 9 + q); c.arg = +p.value || 0; c.line = side === "top" || side === "bottom" ? "column" : "row"; c.glob = true; c.side = side; c.index = k; }
+      if (t === "littleKiller") {
+        const pt = s.cells[0]; if (!Array.isArray(pt) || !p.value) continue;
+        let x = Math.round(pt[0]), y = Math.round(pt[1]); const dy = p.positive ? -1 : 1, lst = [];
+        for (let g = 0; g < 20 && !(x >= 0 && x < 9 && y >= 0 && y < 9); g++) { x++; y += dy; }
+        while (x >= 0 && x < 9 && y >= 0 && y < 9) { lst.push(y * 9 + x); x++; y += dy; }
+        if (!lst.length) continue; c.cells = lst; c.arg = +p.value; c.glob = true; c.pt = [Math.round(pt[0]), Math.round(pt[1])]; c.positive = !!p.positive;
+      }
       if (t === "minimum" || t === "maximum") { for (const i of cells) clues.push({ id: id++, kind: t, cells: [i, ...ORTH(i)] }); id++; continue; }
       if (t === "odd" || t === "even") { for (const i of cells) clues.push({ id: id++, kind: t, cells: [i] }); continue; }
       if (t === "regionSumLine" || t === "consecutiveLine") { const u = []; for (const i of cells) if (!u.includes(i)) u.push(i); c.cells = u; }
       if (t === "regionSumLine") { if (!regions.length) { warn.push("regionSumLine without boxes"); continue; } c.segs = segsOf(c.cells.map(i => regionOf[i]), 0, c.cells.length, true, true); }
+      if (t === "oddEven") { warn.push("oddEven (old format)"); continue; }
       if (t === "betweenLine" || t === "lockoutLine") c.order = [0, cells.length - 1, ...cells.slice(1, -1).map((_, k) => k + 1)];
       clues.push(c);
     }
   }
+  for (const g of extraDistinct) clues.push({ id: id++, kind: "cage", cells: g, arg: null, region: true });
   const peers = [...Array(81)].map(() => new Set());
   for (const u of units) for (const a of u) for (const b of u) if (a !== b) peers[a].add(b);
   for (let i = 0; i < 81; i++) { const r = i / 9 | 0, c = i % 9; for (const [dr, dc] of peerOff) { const R = r + dr, C = c + dc; if (R >= 0 && R < 9 && C >= 0 && C < 9) peers[i].add(R * 9 + C); } }
@@ -272,6 +287,13 @@ function bad(c, v, j) {          // does the value just placed at position j bre
       return false;
     }
     case "palindromeLine": { const y = v[n - 1 - j]; return !!y && y !== x; }
+    case "pillArrow": {
+      let sm = 0, rem = 0; for (let t = 2; t < n; t++) v[t] ? sm += v[t] : rem++;
+      if (v[0] && v[1]) { const P = 10 * v[0] + v[1]; return sm + rem > P || sm + 9 * rem < P; }
+      return sm + rem > 99;
+    }
+    case "littleKiller": { let sm = 0, rem = 0; for (const y of v) y ? sm += y : rem++; return sm + rem > c.arg || sm + 9 * rem < c.arg; }
+    case "sandwich": return false;
     case "arrow": { let s = 0, rem = 0; for (let t = 1; t < n; t++) v[t] ? s += v[t] : rem++; return v[0] ? s + rem > v[0] || (rem === 0 && s !== v[0]) : s + rem > 9; }
     case "cagePart": {
       if (c.arg == null) return false;
@@ -298,10 +320,39 @@ function bad(c, v, j) {          // does the value just placed at position j bre
   return false;
 }
 const GAC = new Map();
+let P_PEERS = null;
+function sumSupp(doms, target) {      // which digits can appear in a line summing to target (repeats allowed): prefix/suffix reachable sums
+  const n = doms.length, pre = [new Set([0])], suf = new Array(n + 1);
+  for (let t = 0; t < n; t++) { const nx = new Set(); for (const a of pre[t]) for (const x of DIGS(doms[t])) if (a + x <= target) nx.add(a + x); pre.push(nx); }
+  suf[n] = new Set([0]);
+  for (let t = n - 1; t >= 0; t--) { const nx = new Set(); for (const a of suf[t + 1]) for (const x of DIGS(doms[t])) if (a + x <= target) nx.add(a + x); suf[t] = nx; }
+  return doms.map((d, t) => { let m = 0; for (const x of DIGS(d)) for (const a of pre[t]) if (suf[t + 1].has(target - a - x)) { m |= BIT(x); break; } return m; });
+}
+function sandwichSupp(c, doms) {      // supports for a sandwich row/column; cells outside the 1..9 span are relaxed (sound, a little weaker)
+  const supp = new Array(9).fill(0), E = BIT(1) | BIT(9);
+  for (let i = 0; i < 9; i++) for (let j = i + 1; j < 9; j++) for (const [a, b] of [[1, 9], [9, 1]]) {
+    if (!(doms[i] & BIT(a)) || !(doms[j] & BIT(b))) continue;
+    const mid = []; for (let t = i + 1; t < j; t++) mid.push(t);
+    const ms = new Array(mid.length).fill(0), used = new Set(); let any = false, nodes = 0;
+    const rec = (k, sm) => {
+      if (++nodes > 200000) return;
+      if (k === mid.length) { if (sm === c.arg) { any = true; mid.forEach((t, q) => supp[t] |= BIT(ms[q])); } return; }
+      const rest = mid.length - k - 1;
+      for (const x of DIGS(doms[mid[k]] & ~E)) { if (used.has(x) || sm + x + rest * 2 > c.arg) continue; used.add(x); ms[k] = x; rec(k + 1, sm + x); used.delete(x); }
+    };
+    rec(0, 0);
+    if (nodes > 200000) return null;
+    if (any) { supp[i] |= BIT(a); supp[j] |= BIT(b); for (let t = 0; t < 9; t++) if (t < i || t > j) supp[t] |= doms[t] & ~E; }
+  }
+  return supp;
+}
 function gac(c, cand) {
   const n = c.cells.length, doms = c.cells.map(i => cand[i]);
   const key = c.key + "|" + doms.join(",");
   if (GAC.has(key)) return GAC.get(key);
+  if (c.kind === "sandwich") { const out = sandwichSupp(c, doms); GAC.set(key, out); return out; }
+  if (c.kind === "palindromeLine") { const out = doms.map((d, t) => P_PEERS[c.cells[t]].has(c.cells[n - 1 - t]) && t !== n - 1 - t ? 0 : d & doms[n - 1 - t]); GAC.set(key, out); return out; }
+  if (c.kind === "littleKiller") { const out = sumSupp(doms, c.arg); GAC.set(key, out); return out; }
   const v = new Array(n).fill(0), supp = new Array(n).fill(0), ord = c.ord, ds = doms.map(DIGS);
   let nodes = 0, aborted = false;
   const rec = t => {
@@ -355,8 +406,8 @@ function gac2(a, b, cand, peers) {
 }
 
 // ---------- solver ----------
-function solve(P) {
-  GAC.clear();
+function solve(P, opt = {}) {
+  if (!opt.sub) GAC.clear(); P_PEERS = P.peers;
   const cand = new Int16Array(81).fill(511), val = new Int8Array(81), mine = new Uint8Array(81);
   const fog = !!P.fogStart, vis = new Uint8Array(81);
   if (fog) for (const i of P.fogStart) vis[i] = 1; else vis.fill(1);
@@ -460,6 +511,14 @@ function solve(P) {
   }
   const elimText = el => el.map(([i, m]) => `${NM(i)} ≠ ${DIGS(m).join(",")}`).join("; ");
 
+  const eqExtra = [];                 // equalities found by colour matching: [cellA, cellB, reason]
+  function groups() {
+    const par = [...Array(81).keys()], f = x => par[x] === x ? x : (par[x] = f(par[x]));
+    for (const c of visibleClues()) if (c.kind === "palindromeLine" && !c.part) { const n = c.cells.length; for (let t = 0; t < n / 2; t++) par[f(c.cells[t])] = f(c.cells[n - 1 - t]); }
+    for (const [a, b] of eqExtra) par[f(a)] = f(b);
+    const g = new Map(); for (let i = 0; i < 81; i++) { const r = f(i); if (!g.has(r)) g.set(r, []); g.get(r).push(i); }
+    return { f, g };
+  }
   const techs = [
     function nakedSingle() {
       for (let i = 0; i < 81; i++) if (!val[i] && PC[cand[i]] === 1) {
@@ -476,6 +535,15 @@ function solve(P) {
           const ps = U.filter(i => cand[i] & BIT(d));
           if (ps.length === 1) { doPlace(ps[0], d, `${NM(ps[0])} = ${d}`, `Hidden single: the only place for ${d} in ${P.uname[u]}.`, U); return true; }
         }
+      }
+    },
+    function equalCells() {
+      const { g } = groups();
+      for (const mem of g.values()) {
+        if (mem.length < 2) continue;
+        const common = mem.reduce((a, i) => a & cand[i], 511);
+        const el = mem.filter(i => !val[i] && cand[i] & ~common).map(i => [i, cand[i] & ~common]);
+        if (el.length) { elimStep(el, `Equal cells ${mem.map(NM).join(" = ")}`, `These cells must hold the same digit (palindrome mirrors${eqExtra.length ? " and matched colours" : ""}), so they share candidates: ${elimText(el)}.`, mem); return true; }
       }
     },
     function clues() {
@@ -549,6 +617,25 @@ function solve(P) {
         if (el.length) { elimStep(el, `${LABEL[a.kind](a)} + ${LABEL[b.kind](b)} together`, `Combining ${LABEL[a.kind](a).toLowerCase()} (${RULE[a.kind](a)}) with ${LABEL[b.kind](b).toLowerCase()} (${RULE[b.kind](b)}): ${elimText(el)}.`, r.cells); return true; }
       }
     },
+    function colourMatch() {
+      const { f } = groups();
+      const U = P.units, cls = U.map(u => u.map(f));
+      for (let a = 0; a < U.length; a++) {
+        const A = new Set(cls[a]); if (A.size !== 9) continue;
+        for (let b = a + 1; b < U.length; b++) {
+          const B = new Set(cls[b]); if (B.size !== 9) continue;
+          const onlyA = cls[a].map((k, q) => [k, U[a][q]]).filter(([k]) => !B.has(k)), onlyB = cls[b].map((k, q) => [k, U[b][q]]).filter(([k]) => !A.has(k));
+          if (onlyA.length === 1 && onlyB.length === 1) {
+            const x = onlyA[0][1], y = onlyB[0][1];
+            eqExtra.push([x, y]);
+            const m = cand[x] & cand[y], el = [[x, cand[x] & ~m], [y, cand[y] & ~m]].filter(e => e[1] && !val[e[0]]);
+            for (const [i, mm] of el) cand[i] &= ~mm;
+            snap({ hint: `${NM(x)} = ${NM(y)} (colour matching)`, detail: `${cap(P.uname[a])} and ${P.uname[b]} share 8 of their 9 colour groups (cells forced equal by the palindromes), so their last cells must hold the same digit: ${NM(x)} and ${NM(y)} are equal` + (el.length ? `; ${elimText(el)}.` : "."), fogline: "", focus: [x, y], refs: [...U[a], ...U[b]], elim: el });
+            return true;
+          }
+        }
+      }
+    },
     function xwing() {
       for (let d = 1; d <= 9; d++) for (const rows of [true, false]) {
         const pos = [];
@@ -561,26 +648,90 @@ function solve(P) {
         }
       }
     },
+    function colouring() {
+      if (opt.sub || val.some(Boolean)) return false;
+      const SYM = c => (c.kind === "palindromeLine" && !c.part) || (c.kind === "cage" && c.arg == null) || (c.kind === "cagePart" && c.arg == null);
+      const vc = visibleClues(), sym = vc.filter(SYM), rest = vc.filter(c => !SYM(c));
+      if (!sym.length) return false;
+      // colour groups: cells forced equal by the palindromes
+      const par = [...Array(81).keys()], f = x => par[x] === x ? x : (par[x] = f(par[x]));
+      for (const c of sym) if (c.kind === "palindromeLine") { const n = c.cells.length; for (let t = 0; t < n / 2; t++) par[f(c.cells[t])] = f(c.cells[n - 1 - t]); }
+      const gid = new Int16Array(81), roots = []; for (let i = 0; i < 81; i++) { const r = f(i); let k = roots.indexOf(r); if (k < 0) { k = roots.length; roots.push(r); } gid[i] = k; }
+      const G = roots.length, nb = [...Array(G)].map(() => new Set());
+      for (let i = 0; i < 81; i++) for (const q of P.peers[i]) if (gid[q] !== gid[i]) nb[gid[i]].add(gid[q]);
+      for (const c of sym) if (c.kind !== "palindromeLine") for (const x of c.cells) for (const y of c.cells) if (gid[x] !== gid[y]) nb[gid[x]].add(gid[y]);
+      for (let i = 0; i < 81; i++) for (const q of P.peers[i]) if (gid[q] === gid[i]) return false;   // a palindrome pair that sees itself: nothing to do
+      const unit = P.units.find((u, k) => k >= 18 && u.length === 9) || P.units[0];
+      const dom = new Int16Array(G).fill(511), lab = new Int8Array(G);
+      unit.forEach((i, k) => dom[gid[i]] &= BIT(k + 1));
+      const cols = []; let nodes = 0;
+      const dfs = () => {
+        if (cols.length > 300 || ++nodes > 3e6) return;
+        let best = -1, bc = 99;
+        for (let g = 0; g < G; g++) if (!lab[g]) { const c2 = PC[dom[g]]; if (!c2) return; if (c2 < bc) { bc = c2; best = g; } }
+        if (best < 0) { cols.push(lab.slice()); return; }
+        for (const x of DIGS(dom[best])) {
+          const ch = []; let ok = true;
+          for (const h of nb[best]) if (!lab[h] && dom[h] & BIT(x)) { dom[h] &= ~BIT(x); ch.push(h); if (!dom[h]) ok = false; }
+          lab[best] = x; if (ok) dfs(); lab[best] = 0;
+          for (const h of ch) dom[h] |= BIT(x);
+        }
+      };
+      dfs();
+      if (!cols.length || cols.length > 300 || nodes > 3e6) return false;
+      const keep = new Int16Array(81); let fits = 0, onePerm = null;
+      for (const col of cols) {
+        const L = i => col[gid[i]];
+        const allow = [0]; for (let k = 1; k <= 9; k++) { let m = 511; for (let i = 0; i < 81; i++) if (L(i) === k) m &= cand[i]; allow.push(m); }
+        const pi = new Array(10).fill(0), used = new Set(); let cnt = 0;
+        const okAll = () => rest.every(c => { const w = c.cells.map(i => pi[L(i)]); return w.every((_, t) => !bad(c, w, t)); });
+        const rec = k => { if (cnt > 50) return; if (k > 9) { if (okAll()) { cnt++; fits++; onePerm = { col, pi: pi.slice() }; for (let i = 0; i < 81; i++) keep[i] |= BIT(pi[L(i)]); } return; } for (const d of DIGS(allow[k])) { if (used.has(d)) continue; used.add(d); pi[k] = d; rec(k + 1); used.delete(d); } pi[k] = 0; };
+        rec(1);
+      }
+      const el = []; for (let i = 0; i < 81; i++) { const e = cand[i] & ~keep[i]; if (e && !val[i]) el.push([i, e]); }
+      if (!el.length) return false;
+      const A = "ABCDEFGHI", un = P.uname[P.units.indexOf(unit)];
+      const tail = fits === 1 ? ` Only one of them, with one way of matching colours to digits, fits the other clues: ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(k => `${A[k - 1]}=${onePerm.pi[k]}`).join(", ")}.` : ` Matching colours to digits against the other clues leaves ${fits} possibilities, which rules out these candidates.`;
+      elimStep(el, "Colouring", `No digit is fixed yet, so treat digits as colours. Give ${un} the colours A–I (${unit.map((i, k) => `${NM(i)}=${A[k]}`).join(", ")}). With cells on each palindrome mirrored, the sudoku rules allow ${cols.length} colouring${cols.length === 1 ? "" : "s"} of the whole grid.` + tail, unit);
+      return true;
+    },
     function forcing() {
       const vc = visibleClues();
+      const { f, g } = groups(), grp = i => g.get(f(i)) || [i];
       let best = null;
       const order = [];
       for (let i = 0; i < 81; i++) if (vis[i] && !val[i] && PC[cand[i]] > 1) order.push(i);
       order.sort((a, b) => PC[cand[a]] - PC[cand[b]]);
+      const stalls = [];
       for (const i of order) for (const d of DIGS(cand[i])) {
-        const r = trial(i, d, vc, best ? best.n : 60);
-        if (r && (!best || r.n < best.n)) best = { i, d, ...r };
+        const r = trial(i, d, vc, best ? best.n : 60, grp);
+        if (r && !r.stalled && (!best || r.n < best.n)) best = { i, d, ...r };
+        else if (r && r.stalled) stalls.push({ i, d, st: r });
       }
-      if (!best) return false;
+      if (!best) {                       // one level deeper: after the supposition, a two-candidate cell fails either way
+        outer: for (const { i, d, st } of stalls) {
+          for (let j = 0; j < 81; j++) {
+            if (st.v[j] || PC[st.c[j]] !== 2) continue;
+            const [x, y] = DIGS(st.c[j]);
+            const r1 = trial(j, x, vc, 60, grp, st); if (!r1 || r1.stalled) continue;
+            const r2 = trial(j, y, vc, 60, grp, st); if (!r2 || r2.stalled) continue;
+            const chain = st.trail.slice(0, 8).map(([q, z]) => `${NM(q)}=${z}`).join(", ") + (st.trail.length > 8 ? ", …" : "");
+            elimStep([[i, BIT(d)]], `${NM(i)} can't be ${d} (contradiction either way)`, `Suppose ${NM(i)} = ${d}.` + (chain ? ` Then ${chain}.` : "") + ` Now ${NM(j)} can only be ${x} or ${y}: if ${x}, ${r1.why.replace(/^That /, "that ").replace(/^that /, "")}; if ${y}, ${r2.why.replace(/^That /, "").replace(/^that /, "")}. So ${NM(i)} ≠ ${d}.`, [i, j, ...st.trail.map(t => t[0])]);
+            return true;
+          }
+        }
+        return false;
+      }
       const chain = best.trail.slice(0, 10).map(([j, x]) => `${NM(j)}=${x}`).join(", ") + (best.trail.length > 10 ? ", …" : "");
       elimStep([[best.i, BIT(best.d)]], `${NM(best.i)} can't be ${best.d} (contradiction)`, `Suppose ${NM(best.i)} = ${best.d}.` + (chain ? ` Then ${chain}.` : "") + ` ${best.why}. So ${NM(best.i)} ≠ ${best.d}.`, [best.i, ...best.trail.map(t => t[0])]);
       return true;
     },
   ];
-  function trial(i0, d0, vc, limit) {
-    const c = cand.slice(), v = val.slice(), trail = [];
+  function trial(i0, d0, vc, limit, grp, base) {
+    const c = base ? base.c.slice() : cand.slice(), v = base ? base.v.slice() : val.slice(), trail = base ? base.trail.slice() : [];
     let n = 0;
-    const put = (i, d) => { v[i] = d; c[i] = BIT(d); for (const q of P.peers[i]) if (!v[q]) c[q] &= ~BIT(d); };
+    const put1 = (i, d) => { v[i] = d; c[i] = BIT(d); for (const q of P.peers[i]) if (!v[q]) c[q] &= ~BIT(d); };
+    const put = (i, d) => { put1(i, d); if (grp) for (const j of grp(i)) if (j !== i && !v[j]) { if (!(c[j] & BIT(d))) { c[j] = 0; } else { put1(j, d); trail.push([j, d]); } } };
     put(i0, d0);
     for (;;) {
       if (++n > limit) return null;
@@ -606,7 +757,17 @@ function solve(P) {
         cl.cells.forEach((i, t) => { if (!v[i] && c[i] & ~sp[t]) { c[i] &= sp[t]; any = true; } });
         if (any) { if (cl.cells.some(i => !c[i])) return { n, trail, why: `That leaves the ${LABEL[cl.kind](cl).toLowerCase()} at ${NM(cl.cells[0])} impossible to fill` }; ch = true; break; }
       }
-      if (!ch) return null;
+      if (!ch) for (const [a, b, inter] of P.pairs) {
+        const A = P.units[a];
+        for (let d = 1; d <= 9 && !ch; d++) {
+          if (A.some(i => v[i] === d)) continue;
+          const ps = A.filter(i => !v[i] && c[i] & BIT(d));
+          if (ps.length < 2 || !ps.every(i => inter.has(i))) continue;
+          for (const i of P.units[b]) if (!inter.has(i) && !v[i] && c[i] & BIT(d)) { c[i] &= ~BIT(d); ch = true; }
+        }
+        if (ch) break;
+      }
+      if (!ch) return { stalled: true, c, v, trail, n };
     }
   }
   let result = "stuck";
@@ -625,7 +786,7 @@ function* combos(a, k, s = 0, pre = []) { if (pre.length === k) { yield pre; ret
 
 // ---------- drawing ----------
 const S = 100, cx = i => (i % 9) * S + S / 2, cy = i => (i / 9 | 0) * S + S / 2;
-const LINESTYLE = { whisper: ["#64c46e", 14], entropicLine: ["#f0a868", 14], modularLine: ["#7fb3e0", 14], renban: ["#c58ce0", 14], betweenLine: ["#79a8d8", 6], lockoutLine: ["#d88a8a", 6], palindromeLine: ["#a5abb3", 14], consecutiveLine: ["#e7a0c8", 14], regionSumLine: ["#7cc8dc", 10], thermometer: ["#b9bec5", 22], arrow: ["#8b9099", 5] };
+const LINESTYLE = { whisper: ["#64c46e", 14], entropicLine: ["#f0a868", 14], modularLine: ["#7fb3e0", 14], renban: ["#c58ce0", 14], betweenLine: ["#79a8d8", 6], lockoutLine: ["#d88a8a", 6], palindromeLine: ["#a5abb3", 14], consecutiveLine: ["#e7a0c8", 14], regionSumLine: ["#7cc8dc", 10], thermometer: ["#b9bec5", 22], arrow: ["#8b9099", 5], pillArrow: ["#8b9099", 5] };
 function draw(P, st, prev) {
   const vis = st.vis, out = [];
   const showCand = $("showcand").checked;
@@ -641,12 +802,13 @@ function draw(P, st, prev) {
     if (!(c.kind in LINESTYLE)) continue;
     const [col, w] = LINESTYLE[c.kind];
     const segs = [];
-    for (let t = 0; t + 1 < c.cells.length; t++) { const a = c.cells[t], b = c.cells[t + 1]; if (vis[a] && vis[b]) segs.push(`M${cx(a)} ${cy(a)}L${cx(b)} ${cy(b)}`); else if (vis[a] || vis[b]) { const [p, q] = vis[a] ? [a, b] : [b, a]; segs.push(`M${cx(p)} ${cy(p)}L${(cx(p) + cx(q)) / 2} ${(cy(p) + cy(q)) / 2}`); } }
+    for (let t = c.kind === "pillArrow" ? 1 : 0; t + 1 < c.cells.length; t++) { const a = c.cells[t], b = c.cells[t + 1]; if (vis[a] && vis[b]) segs.push(`M${cx(a)} ${cy(a)}L${cx(b)} ${cy(b)}`); else if (vis[a] || vis[b]) { const [p, q] = vis[a] ? [a, b] : [b, a]; segs.push(`M${cx(p)} ${cy(p)}L${(cx(p) + cx(q)) / 2} ${(cy(p) + cy(q)) / 2}`); } }
     if (segs.length) out.push(`<path d="${segs.join("")}" stroke="${col}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity=".85"/>`);
     const a = c.cells[0], z = c.cells[c.cells.length - 1];
     if (c.kind === "thermometer" && vis[a]) out.push(`<circle cx="${cx(a)}" cy="${cy(a)}" r="30" fill="${col}"/>`);
     if (c.kind === "arrow" && vis[a]) out.push(`<circle cx="${cx(a)}" cy="${cy(a)}" r="38" fill="none" stroke="${col}" stroke-width="5"/>`);
-    if (c.kind === "arrow" && vis[z] && c.cells.length > 1 && vis[c.cells[c.cells.length - 2]]) { const y = c.cells[c.cells.length - 2], ang = Math.atan2(cy(z) - cy(y), cx(z) - cx(y)); const p = (k) => `${cx(z) + 18 * Math.cos(ang + k)} ${cy(z) + 18 * Math.sin(ang + k)}`; out.push(`<path d="M${p(2.5)}L${cx(z) + 0} ${cy(z)}L${p(-2.5)}" stroke="${col}" stroke-width="5" fill="none"/>`); }
+    if (c.kind === "pillArrow" && vis[a] && vis[c.cells[1]]) { const b = c.cells[1], x0 = Math.min(cx(a), cx(b)) - 38, y0 = Math.min(cy(a), cy(b)) - 38; out.push(`<rect x="${x0}" y="${y0}" width="${Math.abs(cx(a) - cx(b)) + 76}" height="${Math.abs(cy(a) - cy(b)) + 76}" rx="38" fill="none" stroke="${col}" stroke-width="5"/>`); }
+    if ((c.kind === "arrow" || c.kind === "pillArrow") && vis[z] && c.cells.length > 1 && vis[c.cells[c.cells.length - 2]]) { const y = c.cells[c.cells.length - 2], ang = Math.atan2(cy(z) - cy(y), cx(z) - cx(y)); const p = (k) => `${cx(z) + 18 * Math.cos(ang + k)} ${cy(z) + 18 * Math.sin(ang + k)}`; out.push(`<path d="M${p(2.5)}L${cx(z) + 0} ${cy(z)}L${p(-2.5)}" stroke="${col}" stroke-width="5" fill="none"/>`); }
     if (c.kind === "betweenLine") for (const e of [a, z]) if (vis[e]) out.push(`<circle cx="${cx(e)}" cy="${cy(e)}" r="36" fill="var(--cell)" stroke="${col}" stroke-width="5"/>`);
     if (c.kind === "lockoutLine") for (const e of [a, z]) if (vis[e]) out.push(`<rect x="${cx(e) - 34}" y="${cy(e) - 34}" width="68" height="68" transform="rotate(45 ${cx(e)} ${cy(e)})" fill="var(--cell)" stroke="${col}" stroke-width="5"/>`);
   }
@@ -661,7 +823,7 @@ function draw(P, st, prev) {
   out.push(`<path d="${thick.join("")}M0 0H900V900H0Z" stroke="var(--bink)" stroke-width="5" fill="none"/>`);
   // cages
   for (const c of P.clues) {
-    if (c.kind !== "cage") continue;
+    if (c.kind !== "cage" || c.region) continue;
     const set = new Set(c.cells), d = [], m = 9;
     for (const i of c.cells) {
       if (!vis[i]) continue;
@@ -711,6 +873,13 @@ function draw(P, st, prev) {
     if (c.kind === "twoCellSum") out.push(`<rect x="${x - 20}" y="${y - 15}" width="40" height="30" rx="6" fill="var(--cell)"/><text x="${x}" y="${y + 9}" text-anchor="middle" font-size="24" font-weight="600" fill="var(--bink)">${c.arg === 10 ? "X" : c.arg === 5 ? "V" : c.arg}</text>`);
     if (c.kind === "greaterLess") { const dx = Math.sign(cx(b) - cx(a)), dy = Math.sign(cy(b) - cy(a)); out.push(`<path d="M${x + 8 * dx - 10 * dy} ${y + 8 * dy - 10 * dx}L${x - 8 * dx} ${y - 8 * dy}L${x + 8 * dx + 10 * dy} ${y + 8 * dy + 10 * dx}" stroke="var(--bink)" stroke-width="4" fill="none" stroke-linejoin="round"/>`); }
   }
+  const outside = P.clues.filter(c => c.kind === "sandwich" || c.kind === "littleKiller"), pad = outside.length ? 92 : 8;
+  for (const c of outside) {
+    if (c.kind === "sandwich") { const k = c.index, pos = { top: [k * S + 50, -22], bottom: [k * S + 50, 948], left: [-30, k * S + 62], right: [930, k * S + 62] }[c.side] || [0, 0]; out.push(`<text x="${pos[0]}" y="${pos[1]}" text-anchor="middle" font-size="34" font-weight="600" fill="var(--ink)">${c.arg}</text>`); }
+    else { const x = c.pt[0] * S + 50, y = c.pt[1] * S + 50, dy = c.positive ? -1 : 1; const lx = x + (c.pt[0] < 0 ? -12 : 0), ly = y + (dy < 0 ? 30 : -14); out.push(`<text x="${lx}" y="${ly}" text-anchor="middle" font-size="24" font-weight="600" fill="var(--ink)">${c.arg}</text><path d="M${x + 22} ${y + 22 * dy}l16 ${16 * dy}m-10 0h10v${-10 * dy}" stroke="var(--ink)" stroke-width="3.5" fill="none"/>`); }
+  }
+  $("board").setAttribute("viewBox", `${-pad} ${-pad} ${900 + 2 * pad} ${900 + 2 * pad}`);
+  out[0] = `<rect x="${-pad}" y="${-pad}" width="${900 + 2 * pad}" height="${900 + 2 * pad}" fill="var(--bg)"/>`;
   $("board").innerHTML = out.join("");
 }
 
